@@ -193,7 +193,7 @@ function Invoke-ReleaseTests {
                 ForEach-Object { Get-ChangedPackagePath $_ } |
                 Sort-Object -Unique)
             if ($changedPackages.Count -gt 0) {
-                Invoke-GoPackageBatches -Label 'Backend changed-package tests' -Packages $changedPackages
+                Invoke-GoPackageBatches -Label 'Backend changed-package tests' -Packages $changedPackages -ExtraArguments @('-parallel', '1')
             }
 
             $unitPackages = @($changedGoFiles | Where-Object {
@@ -202,7 +202,7 @@ function Invoke-ReleaseTests {
                     (Select-String -LiteralPath $fullPath -Pattern '^//go:build\s+.*\bunit\b' -Quiet)
             } | ForEach-Object { Get-ChangedPackagePath $_ } | Sort-Object -Unique)
             if ($unitPackages.Count -gt 0) {
-                Invoke-GoPackageBatches -Label 'Backend unit-tag tests' -Packages $unitPackages -ExtraArguments @('-tags', 'unit') -BatchSize 1
+                Invoke-GoPackageBatches -Label 'Backend unit-tag tests' -Packages $unitPackages -ExtraArguments @('-tags', 'unit', '-parallel', '1') -BatchSize 1
             }
         }
         finally {
