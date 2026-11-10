@@ -137,6 +137,8 @@ vite.config.js
 docs/*
 !docs/OpenAI-Capacity-账号自动临时摘除实施方案.md
 !docs/ANTIGRAVITY_ATTRIBUTION_429.md
+!docs/agent-resource-safety.md
+!docs/moego-json-batching.md
 !docs/admin-api-keys.md
 !docs/mcp.md
 !docs/PAYMENT.md
@@ -144,6 +146,7 @@ docs/*
 !docs/ADMIN_PAYMENT_INTEGRATION_API.md
 !docs/KIRO.md
 !docs/ASYNC_IMAGE_TASKS.md
+!docs/OPENAI_IMAGES_CODEX.md
 !docs/BATCH_IMAGE_MVP.md
 !docs/COMPOSITE_GROUPS.md
 !docs/PLUGIN_DEVELOPMENT.md

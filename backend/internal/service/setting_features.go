@@ -729,20 +729,25 @@ func (s *SettingService) SetOverloadCooldownSettings(ctx context.Context, settin
 
 // GetRateLimit429CooldownSettings 获取429默认回避配置
 func (s *SettingService) GetRateLimit429CooldownSettings(ctx context.Context) (*RateLimit429CooldownSettings, error) {
+	return s.getRateLimit429CooldownSettings(ctx, DefaultRateLimit429CooldownSettings())
+}
+
+// 未配置时使用调用方缺省值；已保存的开关和冷却时长始终优先。
+func (s *SettingService) getRateLimit429CooldownSettings(ctx context.Context, defaults *RateLimit429CooldownSettings) (*RateLimit429CooldownSettings, error) {
 	value, err := s.settingRepo.GetValue(ctx, SettingKeyRateLimit429CooldownSettings)
 	if err != nil {
 		if errors.Is(err, ErrSettingNotFound) {
-			return DefaultRateLimit429CooldownSettings(), nil
+			return defaults, nil
 		}
 		return nil, fmt.Errorf("get 429 cooldown settings: %w", err)
 	}
 	if value == "" {
-		return DefaultRateLimit429CooldownSettings(), nil
+		return defaults, nil
 	}
 
 	var settings RateLimit429CooldownSettings
 	if err := json.Unmarshal([]byte(value), &settings); err != nil {
-		return DefaultRateLimit429CooldownSettings(), nil
+		return defaults, nil
 	}
 
 	if settings.CooldownSeconds < 1 {

@@ -32,6 +32,7 @@ const cnBalanceLowReasonPrefix = "cn_balance_low"
 const kimiConcurrentRequestLimitMessage = "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."
 
 const cnConcurrencyLimitReasonPrefix = "cn_concurrency_limit"
+const cnConcurrencyLimitCooldownSecondsDefault = 5
 
 func isCNProviderConcurrencyLimit403(account *Account, upstreamMsg string) bool {
 	return account != nil && account.Platform == PlatformKimi &&
@@ -93,10 +94,7 @@ func (s *RateLimitService) handleCNProviderConcurrencyLimit403(
 	ctx context.Context,
 	account *Account,
 ) {
-	until := time.Now().Add(time.Duration(openAI403CooldownMinutesDefault) * time.Minute)
-	s.setCNProviderTempUnschedulable(ctx, account, until,
-		cnConcurrencyLimitReasonPrefix, cnConcurrencyLimitReasonPrefix+": "+kimiConcurrentRequestLimitMessage,
-		"cn_provider_concurrency_limited")
+	s.apply429FallbackRateLimitWithDefault(ctx, account, cnConcurrencyLimitReasonPrefix, cnConcurrencyLimitCooldownSecondsDefault)
 }
 
 // cnBalanceLowReason 构造余额不足临时停调的 reason（带稳定前缀）。
