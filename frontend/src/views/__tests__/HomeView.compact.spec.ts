@@ -118,7 +118,11 @@ describe('HomeView compact mode', () => {
     const wrapper = mountHome(settings)
 
     expect(wrapper.find('[data-testid="compact-home"]').exists()).toBe(false)
-    expect(wrapper.find('.terminal-glow').exists()).toBe(true)
+    expect(wrapper.get('h1').text()).toBe('Test site')
+    expect(wrapper.get('.terminal-container').text()).toContain('/v1/messages')
+    const getStarted = wrapper.findAllComponents(RouterLinkStub)
+      .find((link) => link.text().includes('home.getStarted'))
+    expect(getStarted?.props('to')).toBe('/login')
   })
 
   it('links unauthenticated visitors to login', () => {

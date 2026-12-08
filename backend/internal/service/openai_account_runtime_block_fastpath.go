@@ -581,11 +581,33 @@ func (s *OpenAIGatewayService) clearOpenAIAccountRuntimeBlockIfUnchanged(account
 // requireCompact 必须与 Forward 的 /responses/compact 判定同源（两侧都来自
 // IsOpenAIResponsesCompactPath）：门票门控按真正出站的模型名判定，否则 compact
 // 请求会被按客户端原始模型误拦（见 openAICodexTicketOutboundModel）。
+// IsOpenAIAccountRequestRuntimeBlocked applies the OpenAI runtime gates to an
+// already channel-mapped model when another gateway delegates its forwarding.
+func (s *OpenAIGatewayService) IsOpenAIAccountRequestRuntimeBlocked(account *Account, requestedModel string, requireCompact bool) bool {
+	return s.isOpenAIAccountRequestRuntimeBlocked(account, requestedModel, requireCompact)
+}
+
 func (s *OpenAIGatewayService) isOpenAIAccountRequestRuntimeBlocked(account *Account, requestedModel string, requireCompact bool) bool {
+	return s.isOpenAIAccountRequestRuntimeBlockedForContext(context.Background(), nil, account, requestedModel, requireCompact)
+}
+
+func (s *OpenAIGatewayService) isOpenAIAccountRequestRuntimeBlockedForContext(ctx context.Context, groupID *int64, account *Account, requestedModel string, requireCompact bool) bool {
 	if s == nil {
 		return false
 	}
-	outboundModel := s.openAICodexTicketOutboundModel(account, requestedModel, requireCompact)
+	ticketModel := requestedModel
+	if forwardModel, ok := openAIForwardModelFromContext(ctx); ok {
+		requireCompact = forwardModel.useCompactModelMapping
+	}
+	// Pool selectors still carry the public model. Predict the selected platform's
+	// channel mapping without changing the shared candidate-pool context.
+	if account != nil && groupID != nil && s.channelService != nil && openAICompositePoolActive(ctx) {
+		mapping := s.channelService.ResolveChannelMapping(WithResolvedTargetPlatform(ctx, account.Platform), *groupID, requestedModel)
+		if mapping.Mapped {
+			ticketModel = mapping.MappedModel
+		}
+	}
+	outboundModel := s.openAICodexTicketOutboundModel(account, ticketModel, requireCompact)
 	if s.openAICodexTicketBlocksAccount(account, outboundModel) {
 		return true
 	}
