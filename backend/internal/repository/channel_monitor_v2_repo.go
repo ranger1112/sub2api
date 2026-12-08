@@ -219,7 +219,10 @@ func (r *channelMonitorV2Repository) GetDimensions(ctx context.Context, filter s
 
 func (r *channelMonitorV2Repository) GetSnapshot(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, admin bool) (*service.ChannelMonitorV2Snapshot, error) {
 	if channelMonitorV2RestrictedGroupScopeEmpty(filter, cfg) {
-		return &service.ChannelMonitorV2Snapshot{Trend: []service.ChannelMonitorV2TrendPoint{}}, nil
+		return &service.ChannelMonitorV2Snapshot{
+			Health: service.ChannelMonitorV2HealthForWithThresholds(service.ChannelMonitorV2Metric{}, cfg.HealthThresholds),
+			Trend:  []service.ChannelMonitorV2TrendPoint{},
+		}, nil
 	}
 	coverage, err := r.loadCoverage(ctx, filter)
 	if err != nil {
@@ -687,7 +690,7 @@ func (r *channelMonitorV2Repository) GetErrors(ctx context.Context, filter servi
 	}
 	filter = channelMonitorV2CommonCoverageFilter(filter, *coverage)
 	where, args, _ := channelMonitorV2WhereWithRollup(filter, cfg, "e")
-	rows, err := r.db.QueryContext(ctx, `SELECT e.platform,e.model,e.error_category,SUM(e.error_requests) FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e `+where+` AND e.taxonomy_version = `+fmt.Sprint(service.ChannelMonitorV2TaxonomyVersion)+` GROUP BY e.platform,e.model,e.error_category`, args...)
+	rows, err := r.db.QueryContext(ctx, `SELECT e.platform,e.model,e.error_category,SUM(e.error_requests) FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e `+where+` AND e.taxonomy_version BETWEEN `+fmt.Sprint(service.ChannelMonitorV2MinTaxonomyVersion)+` AND `+fmt.Sprint(service.ChannelMonitorV2TaxonomyVersion)+` GROUP BY e.platform,e.model,e.error_category`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -785,10 +788,15 @@ func (r *channelMonitorV2Repository) loadErrorDetails(ctx context.Context, filte
 			COALESCE(current_error.status_code, 0) AS status_code,
 			COALESCE(current_error.upstream_status_code, 0) AS upstream_status_code,
 			LEFT(COALESCE(NULLIF(current_error.upstream_error_message, ''), NULLIF(current_error.error_message, ''), NULLIF(current_error.upstream_error_detail, ''), NULLIF(current_error.error_body, ''), current_error.error_type, ''), 600) AS message,
+			(CASE WHEN jsonb_typeof(current_error.upstream_errors) = 'array' THEN jsonb_array_length(current_error.upstream_errors) > 0 ELSE FALSE END
+			 OR COALESCE(current_error.upstream_status_code, 0) <> 0
+			 OR NULLIF(TRIM(current_error.upstream_error_message), '') IS NOT NULL
+			 OR NULLIF(TRIM(current_error.upstream_error_detail), '') IS NOT NULL) AS upstream_evidence,
+			CONCAT_WS(' ', current_error.error_type, current_error.error_source, current_error.error_message, current_error.upstream_error_message, current_error.upstream_error_detail, current_error.error_body) AS classification_message,
 			COUNT(*) AS count
 		FROM ops_error_logs current_error
 		WHERE ` + strings.Join(conditions, " AND ") + `
-		GROUP BY 1,2,3,4,5,6,7,8,9
+		GROUP BY 1,2,3,4,5,6,7,8,9,10,11
 		ORDER BY count DESC
 		LIMIT 400`
 	rows, err := r.db.QueryContext(ctx, query, args...)
@@ -798,23 +806,25 @@ func (r *channelMonitorV2Repository) loadErrorDetails(ctx context.Context, filte
 	defer func() { _ = rows.Close() }()
 	out := map[string][]service.ChannelMonitorV2ErrorDetail{}
 	for rows.Next() {
-		var platform, model, errorType, owner, source, message string
+		var platform, model, errorType, owner, source, message, classificationMessage string
 		var groupID int64
 		var statusCode, upstreamStatusCode int
+		var upstreamEvidence bool
 		var count int64
-		if err := rows.Scan(&platform, &groupID, &model, &errorType, &owner, &source, &statusCode, &upstreamStatusCode, &message, &count); err != nil {
+		if err := rows.Scan(&platform, &groupID, &model, &errorType, &owner, &source, &statusCode, &upstreamStatusCode, &message, &upstreamEvidence, &classificationMessage, &count); err != nil {
 			return nil, err
 		}
 		if !channelMonitorV2ModelSelected(filter, cfg, platform, model) {
 			continue
 		}
 		category := service.ClassifyChannelMonitorV2Error(service.ChannelMonitorV2ErrorInput{
-			ErrorType:          errorType,
-			ErrorOwner:         owner,
-			ErrorSource:        source,
-			StatusCode:         statusCode,
-			UpstreamStatusCode: upstreamStatusCode,
-			Message:            message,
+			ErrorType:           errorType,
+			ErrorOwner:          owner,
+			ErrorSource:         source,
+			StatusCode:          statusCode,
+			UpstreamStatusCode:  upstreamStatusCode,
+			Message:             classificationMessage,
+			HasUpstreamEvidence: upstreamEvidence,
 		})
 		if len(out[category]) >= 5 {
 			continue
@@ -1347,7 +1357,7 @@ func (a *metricAccumulator) metric(minutes float64, admin bool) service.ChannelM
 	if minutes <= 0 {
 		minutes = 1
 	}
-	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
+	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, ScoringRequestCount: &requests, CacheObserved: denom > 0, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
 	if requests > 0 {
 		m.ErrorRate = float64(a.errors) / float64(requests)
 		m.SuccessRate = float64(a.success) / float64(requests)
@@ -1412,7 +1422,12 @@ func applyIgnoredErrors(m *service.ChannelMonitorV2Metric, ignoredCount int64) {
 	if countedErrors < 0 {
 		countedErrors = 0
 	}
-	m.ErrorRate = float64(countedErrors) / float64(m.RequestCount)
+	scoringRequests := m.SuccessRequests + countedErrors
+	m.ScoringRequestCount = &scoringRequests
+	m.ErrorRate = 0
+	if scoringRequests > 0 {
+		m.ErrorRate = float64(countedErrors) / float64(scoringRequests)
+	}
 	// Keep SuccessRate = SuccessRequests / RequestCount when absolute success is
 	// known; fall back to residual only if SuccessRequests was never populated.
 	if m.SuccessRequests > 0 || m.ErrorRequests >= m.RequestCount {
@@ -1453,7 +1468,7 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCounts(
 	query := fmt.Sprintf(
 		`SELECT %s, e.platform, e.model, SUM(e.error_requests)
 		 FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e %s
-		 AND e.error_category = ANY($%d) AND e.taxonomy_version = $%d
+		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN 1 AND $%d
 		 GROUP BY %s`,
 		bucketExpr, where, catIdx, taxIdx, groupBy,
 	)
@@ -1496,7 +1511,7 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCountsByPlatformModel(
 	query := fmt.Sprintf(
 		`SELECT e.platform, e.model, SUM(e.error_requests)
 		 FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e %s
-		 AND e.error_category = ANY($%d) AND e.taxonomy_version = $%d
+		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN 1 AND $%d
 		 GROUP BY e.platform, e.model`,
 		where, catIdx, taxIdx,
 	)
@@ -1549,7 +1564,7 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCountsByMatrixKey(
 	query := fmt.Sprintf(
 		`SELECT %s, e.platform, e.group_id, e.model, SUM(e.error_requests)
 		 FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e %s
-		 AND e.error_category = ANY($%d) AND e.taxonomy_version = $%d
+		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN 1 AND $%d
 		 GROUP BY %s`,
 		bucketExpr, where, catIdx, taxIdx, groupSQL,
 	)

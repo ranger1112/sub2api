@@ -81,6 +81,11 @@ func TestChannelMonitorV2MetricIncludesSuccessRate(t *testing.T) {
 	require.InDelta(t, 0.8, metric.SuccessRate, 0.0001)
 	require.InDelta(t, 0.2, metric.ErrorRate, 0.0001)
 	require.Nil(t, metric.UpstreamAffectedRequests)
+	require.Equal(t, int64(100), *metric.ScoringRequestCount)
+	require.False(t, metric.CacheObserved)
+	acc.input, acc.cacheRead = 10, 5
+	require.True(t, acc.metric(1, false).CacheObserved)
+	require.Equal(t, int64(0), *newMetricAccumulator().metric(1, false).ScoringRequestCount)
 
 	adminMetric := acc.metric(1, true)
 	require.NotNil(t, adminMetric.UpstreamAffectedRequests)
@@ -239,7 +244,7 @@ func TestChannelMonitorV2EmptyRestrictedScopeReturnsEmptySnapshotWithoutQueries(
 			require.Equal(t, service.ChannelMonitorV2Config{}, snapshot.Config)
 			require.Equal(t, service.ChannelMonitorV2Coverage{}, snapshot.Coverage)
 			require.Equal(t, service.ChannelMonitorV2Metric{}, snapshot.Metrics)
-			require.Equal(t, service.ChannelMonitorV2Health{}, snapshot.Health)
+			require.Equal(t, service.ChannelMonitorV2HealthForWithThresholds(service.ChannelMonitorV2Metric{}, cfg.HealthThresholds), snapshot.Health)
 			require.Empty(t, snapshot.Trend)
 			require.NotNil(t, snapshot.Trend)
 			require.NoError(t, mock.ExpectationsWereMet())
@@ -416,7 +421,8 @@ func TestApplyIgnoredErrorsAdjustsRatesKeepsAbsoluteVolume(t *testing.T) {
 	applyIgnoredErrors(&m, 5)
 	require.Equal(t, int64(100), m.RequestCount)
 	require.Equal(t, int64(20), m.ErrorRequests)
-	require.InDelta(t, 0.15, m.ErrorRate, 0.0001)
+	require.InDelta(t, 15.0/95.0, m.ErrorRate, 0.0001)
+	require.Equal(t, int64(95), *m.ScoringRequestCount)
 	require.InDelta(t, 0.80, m.SuccessRate, 0.0001)
 
 	// Clamp ignored > errors: scored error_rate → 0; success stays true ratio.
@@ -424,6 +430,16 @@ func TestApplyIgnoredErrorsAdjustsRatesKeepsAbsoluteVolume(t *testing.T) {
 	applyIgnoredErrors(&m2, 99)
 	require.InDelta(t, 0.0, m2.ErrorRate, 0.0001)
 	require.InDelta(t, 0.8, m2.SuccessRate, 0.0001)
+
+	allIgnored := newMetricAccumulator()
+	allIgnored.errors = 100
+	allMetric := allIgnored.metric(1, false)
+	applyIgnoredErrors(&allMetric, 100)
+	require.Equal(t, int64(0), *allMetric.ScoringRequestCount)
+	health := service.ChannelMonitorV2HealthFor(allMetric)
+	require.Equal(t, "insufficient_sample", health.SampleStatus)
+	require.Equal(t, "unknown", health.Overall)
+	require.Nil(t, health.Score)
 
 	// No-op when ignored is zero
 	m3 := service.ChannelMonitorV2Metric{RequestCount: 10, ErrorRequests: 2, SuccessRequests: 8, ErrorRate: 0.2, SuccessRate: 0.8}

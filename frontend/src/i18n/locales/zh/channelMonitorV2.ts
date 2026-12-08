@@ -31,6 +31,11 @@ export default {
       label: '展示维度', platform: '平台', platformGroup: '平台 / 分组', platformModel: '平台 / 模型', platformGroupModel: '平台 / 分组 / 模型'
     },
     trendView: { label: '趋势视图', pulse: '色块矩阵', line: '折线图' },
+    sampleStatus: {
+      no_data: '该指标在此区间暂无观测数据',
+      insufficient_sample: '有效样本不足；观测值不代表健康评级',
+      not_applicable: '不适用：该指标暂无观测样本',
+    },
     healthMode: { label: '健康显示', overall: '综合', success: '错误率', ttft: '首 Token', cache: '缓存率' },
     tabs: { aria: '明细维度', models: '模型', errors: '错误原因', users: '用户排行' },
     metrics: {
@@ -111,7 +116,7 @@ export default {
         '勾选「忽略」的类别不计入错误率与健康分，仍在错误原因列表中以灰色显示并标记忽略。未匹配的错误归入「其他」。',
       ignoredSummary: '已忽略 {ignored} 类 · 计入错误率 {counted} 类',
       healthTitle: '健康阈值',
-      healthHint: '控制用户端色块和整体评分。默认阈值较宽松，避免少量错误或低缓存率立即显示异常。',
+      healthHint: '综合可用性仅使用有效错误率与首 Token 延迟。缓存效率独立评级；有效样本不足时保持中性。',
       fields: {
         minimumSample: '最小样本数',
         warningError: '错误率关注 %',
@@ -126,7 +131,7 @@ export default {
       namedModelsCount: '将展示 {count} 个命名模型维度；名单外模型归入各平台「其他」。',
       userContractTitle: '用户端展示约定',
       userContract: {
-        health: '健康色三指标：错误率 60% + 首 Token P50 20% + 缓存率 20%（阈值可在上方配置）',
+        health: '综合可用性结合有效错误率与首 Token P50；缓存效率独立展示，不降低可用性评分',
         trend: '趋势可切换色块矩阵 / 折线图（错误率 · 缓存率 · 首 Token）',
         latency: '延迟展示 AVG · P50 · P90；不展示绝对请求数 / 错误数',
         models: '模型列表留空时展示真实模型名，不会全部归入「其他」',

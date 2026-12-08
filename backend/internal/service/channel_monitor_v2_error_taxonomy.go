@@ -3,12 +3,13 @@ package service
 import "strings"
 
 type ChannelMonitorV2ErrorInput struct {
-	ErrorType          string
-	ErrorOwner         string
-	ErrorSource        string
-	StatusCode         int
-	UpstreamStatusCode int
-	Message            string
+	ErrorType           string
+	ErrorOwner          string
+	ErrorSource         string
+	StatusCode          int
+	UpstreamStatusCode  int
+	Message             string
+	HasUpstreamEvidence bool
 }
 
 // ClassifyChannelMonitorV2Error is deliberately ordered. Once rows are stored
@@ -36,7 +37,10 @@ func ClassifyChannelMonitorV2Error(input ChannelMonitorV2ErrorInput) string {
 	if channelMonitorV2ContainsAny(text, "group not allowed", "group_not_allowed", "group access") {
 		return "group_access"
 	}
-	if channelMonitorV2ContainsAny(text, "run out of credits", "insufficient balance", "insufficient quota", "subscription", "quota exceeded", "billing hard limit") {
+	localBalance := strings.EqualFold(strings.TrimSpace(input.ErrorSource), "client_request") &&
+		input.StatusCode == 403 && owner != "provider" && input.UpstreamStatusCode == 0 && !input.HasUpstreamEvidence &&
+		channelMonitorV2ContainsAny(text, "insufficient account balance", "insufficient_balance")
+	if localBalance || channelMonitorV2ContainsAny(text, "run out of credits", "insufficient balance", "insufficient quota", "subscription", "quota exceeded", "billing hard limit") {
 		return "quota_or_balance"
 	}
 	if channelMonitorV2ContainsAny(text, "no available accounts", "no healthy account", "no healthy upstream account", "failover budget exhausted", "account pool") {

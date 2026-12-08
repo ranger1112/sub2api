@@ -75,7 +75,7 @@ import { Line } from 'vue-chartjs'
 import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { MonitorCoverage, MonitorMetric, MonitorHealth } from '@/api/channelMonitorV2'
-import { formatMonitorMs, formatMonitorPercent } from '@/features/channel-monitor-v2/monitorFormat'
+import { formatMonitorMs, formatMonitorPercent, monitorMetricValue, healthSampleReasonKey } from '@/features/channel-monitor-v2/monitorFormat'
 import {
   applyWheelZoom,
   clientXRatio,
@@ -122,9 +122,15 @@ const chartData = computed(() => {
       minute: '2-digit',
     }).format(new Date(p.bucket_start))
   )
-  const errorRates = smoothTrend(points.map((p) => (p.metrics.error_rate || 0) * 100))
-  const cacheRates = smoothTrend(points.map((p) => (p.metrics.cache_rate || 0) * 100))
-  const ttftP50 = smoothTrend(points.map((p) => p.metrics.ttft?.p50_ms ?? null))
+  const errorRates = smoothTrend(points.map((p) => {
+    const value = monitorMetricValue(p.metrics, 'success', p.health)
+    return value == null ? null : value * 100
+  }))
+  const cacheRates = smoothTrend(points.map((p) => {
+    const value = monitorMetricValue(p.metrics, 'cache', p.health)
+    return value == null ? null : value * 100
+  }))
+  const ttftP50 = smoothTrend(points.map((p) => monitorMetricValue(p.metrics, 'ttft', p.health)))
   return {
     labels,
     datasets: [
@@ -169,7 +175,7 @@ const chartData = computed(() => {
         pointHoverRadius: 4,
         pointHitRadius: 10,
         borderWidth: 2,
-        spanGaps: true,
+        spanGaps: false,
       },
     ],
   }
@@ -225,14 +231,14 @@ const chartOptions = computed(() => {
         padding: 10,
         displayColors: true,
         callbacks: {
-          label(ctx: { dataset: { label?: string }; parsed: { y: number | null } }) {
+          label(ctx: { dataset: { label?: string }; parsed: { y: number | null }; dataIndex: number; datasetIndex: number }) {
             const label = ctx.dataset.label || ''
             const y = ctx.parsed.y
-            if (y == null) return `${label}: -`
-            if (label === t('channelMonitorV2.chart.errorDataset') || label === t('channelMonitorV2.chart.cacheDataset')) {
-              return `${label}: ${formatMonitorPercent(y / 100)}`
-            }
-            return `${label}: ${formatMonitorMs(y)}`
+            const point = visibleTrend.value[ctx.dataIndex]
+            const mode = (['success', 'cache', 'ttft'] as const)[ctx.datasetIndex]
+            const reason = point && mode ? healthSampleReasonKey(point.health, mode, point.metrics) : ''
+            const value = y == null ? '—' : mode === 'ttft' ? formatMonitorMs(y) : formatMonitorPercent(y / 100)
+            return `${label}: ${value}${reason ? ` · ${t(reason)}` : ''}`
           },
         },
       },
