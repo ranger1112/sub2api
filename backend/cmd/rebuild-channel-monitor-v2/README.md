@@ -1,6 +1,6 @@
 # Bounded channel-monitor error-category repair
 
-This offline command repairs **error categories only** using the current taxonomy (v2). It never changes raw logs, usage, user metrics, latency histograms, metric counters, retention, or watermarks. Earlier v1 history remains unchanged outside the explicitly selected UTC days. Deploy the new version to **all instances first**; old aggregators must not write v1 categories during or after repair.
+This offline command repairs **error categories only** using the current taxonomy (v3). It never changes raw logs, usage, user metrics, latency histograms, metric counters, retention, or watermarks. Earlier v1/v2 history remains unchanged outside the explicitly selected UTC days. Deploy the new version to **all instances first**; old aggregators must not write v1/v2 categories during or after repair.
 
 ## Before running
 
@@ -26,10 +26,10 @@ go run ./cmd/rebuild-channel-monitor-v2 \
   --from 2026-12-08T14:40:00Z --to 2026-12-08T16:10:00Z --execute
 ```
 
-Execution holds the existing PostgreSQL advisory lock `channel-monitor-v2-aggregator` on a pinned connection; a busy lock fails rather than racing aggregation. Each full UTC day commits atomically: minute category rows are replaced with v2, then category rollups at 5m/1h/12h/1d are rebuilt without same-bucket skipping. Other days and all non-category tables remain untouched. Multi-day requests commit one day at a time; a later failure leaves earlier reported days committed, so rerun the same range after resolving the cause. Reruns are idempotent.
+Execution holds the existing PostgreSQL advisory lock `channel-monitor-v3-aggregator` on a pinned connection; a busy lock fails rather than racing aggregation. Each full UTC day commits atomically: minute category rows are replaced with v3, then category rollups at 5m/1h/12h/1d are rebuilt without same-bucket skipping. Other days and all non-category tables remain untouched. Multi-day requests commit one day at a time; a later failure leaves earlier reported days committed, so rerun the same range after resolving the cause. Reruns are idempotent.
 
 ## Output
 
-The header reports mode, taxonomy version, and expanded UTC range. Per-day JSON includes `matched` (deduplicated final errors), `reclassified` (counts moved between per-minute category histogram cells), `before`/`after` category counts, and `executed`. No request IDs, model names, group/user identities, raw messages, bodies, or database credentials are printed. SQL/configuration failures use sanitized messages. Older historical rollups remain v1 or legitimately mixed v1/v2 until their eligible days are repaired; the reader sums both versions.
+The header reports mode, taxonomy version, and expanded UTC range. Per-day JSON includes `matched` (deduplicated final errors), `reclassified` (counts moved between per-minute category histogram cells), `before`/`after` category counts, and `executed`. No request IDs, model names, group/user identities, raw messages, bodies, or database credentials are printed. SQL/configuration failures use sanitized messages. Older historical rollups remain v1/v2 or legitimately mixed v1/v2/v3 until their eligible days are repaired; the reader sums all supported versions. Deploying v3 does not automatically reclassify older history.
 
 If retained minute evidence is unavailable, stop. Restore a verified complete source and aggregates in a separate approved process; this command intentionally offers no force flag, watermark reset, or arbitrary full-history rebuild.

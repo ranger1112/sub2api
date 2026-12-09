@@ -58,6 +58,29 @@ func TestChannelMonitorV2TaxonomyPostgresParity(t *testing.T) {
 		{input: service.ChannelMonitorV2ErrorInput{ErrorOwner: "provider", StatusCode: 502, Message: "bad gateway"}, want: "upstream_5xx"},
 		{input: service.ChannelMonitorV2ErrorInput{ErrorOwner: "provider", StatusCode: 502, Message: "http2 connection reset"}, want: "transport_or_stream"},
 		{input: service.ChannelMonitorV2ErrorInput{ErrorOwner: "provider", StatusCode: 403, Message: "insufficient quota"}, want: "quota_or_balance"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorSource: "client_request", StatusCode: 429, Message: `{"error":{"type":"rate_limit_error","code":"API_KEY_QUOTA_EXHAUSTED"}}`}, want: "quota_or_balance"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorSource: "client_request", StatusCode: 429, Message: `{"error":{"type":"insufficient_quota"}}`}, want: "quota_or_balance"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorSource: "client_request", StatusCode: 429, Message: `{"error":{"code":429,"message":"API key 额度已用完","status":"RESOURCE_EXHAUSTED"}}`}, want: "quota_or_balance"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorSource: "client_request", StatusCode: 429, HasUpstreamEvidence: true, Message: "API_KEY_QUOTA_EXHAUSTED"}, upstreamJSON: `[{}]`, want: "rate_or_capacity"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorSource: "upstream_http", ErrorOwner: "provider", StatusCode: 429, Message: "insufficient_quota"}, want: "rate_or_capacity"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorSource: "client_request", StatusCode: 429, Message: "concurrency limit"}, want: "rate_or_capacity"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorType: "invalid_request_error", StatusCode: 400, Message: `{"error":{"code":"model_not_found","message":"unavailable on account"}}`}, want: "model_unsupported"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 404, Message: "ModelNotFound"}, want: "model_unsupported"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 400, Message: "UnknownModel"}, want: "model_unsupported"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 400, Message: "unknown provider for model"}, want: "model_unsupported"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 400, Message: "model is not supported when using Codex"}, want: "model_unsupported"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorType: "invalid_request_error", StatusCode: 400, Message: "missing required parameter"}, want: "invalid_request"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 404, Message: "endpoint not found"}, want: "not_found"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorOwner: "provider", StatusCode: 502, Message: "previous model_not_found"}, want: "upstream_5xx"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorOwner: "provider", StatusCode: 502, Message: "invalid_request_error: model_not_found"}, want: "invalid_request"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 401, Message: "http2 stream error"}, want: "authentication"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 502, ErrorOwner: "provider", Message: "subscription error"}, want: "quota_or_balance"},
+		{input: service.ChannelMonitorV2ErrorInput{ErrorType: "model_not_found", StatusCode: 404, Message: "no available OpenAI accounts supporting model: missing"}, want: "model_unsupported"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 503, Message: "no available OpenAI accounts supporting model: existing"}, want: "internal"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 400, UpstreamStatusCode: 502, Message: "model_not_found"}, want: "upstream_5xx"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 400, Message: "http2 stream error; model_not_found"}, want: "transport_or_stream"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 400, Message: "deadline exceeded; model_not_found"}, want: "timeout"},
+		{input: service.ChannelMonitorV2ErrorInput{StatusCode: 503, Message: "no available accounts"}, want: "account_pool_unavailable"},
 	}
 	for i, tc := range cases {
 		upstreamJSON := tc.upstreamJSON
@@ -78,8 +101,8 @@ func TestChannelMonitorV2TaxonomyPostgresParity(t *testing.T) {
 		require.Equal(t, service.ChannelMonitorV2TaxonomyVersion, version)
 		require.Equal(t, 1, count)
 	}
-	// A coarse bucket legitimately includes disjoint minutes from two taxonomies.
-	exec(`INSERT INTO channel_monitor_v2_error_metrics_rollup VALUES ($1,300,'openai',0,'mixed','quota_or_balance',1,7),($1,300,'openai',0,'mixed','quota_or_balance',2,11),($1,300,'openai',0,'mixed','quota_or_balance',3,100)`, start)
+	// A coarse bucket legitimately includes disjoint minutes from all supported taxonomies.
+	exec(`INSERT INTO channel_monitor_v2_error_metrics_rollup VALUES ($1,300,'openai',0,'mixed','quota_or_balance',1,7),($1,300,'openai',0,'mixed','quota_or_balance',2,11),($1,300,'openai',0,'mixed','quota_or_balance',3,13),($1,300,'openai',0,'mixed','quota_or_balance',$2,100)`, start, service.ChannelMonitorV2TaxonomyVersion+1)
 	repo := &channelMonitorV2Repository{db: db}
 	filter := service.ChannelMonitorV2Filter{Start: start, End: start.Add(5 * time.Minute), Bucket: 5 * time.Minute}
 	cfg := service.ChannelMonitorV2Config{Platforms: []service.ChannelMonitorV2PlatformConfig{{Platform: "openai", Enabled: true}}, IgnoredErrorCategories: []string{"quota_or_balance"}}
@@ -97,12 +120,12 @@ func TestChannelMonitorV2TaxonomyPostgresParity(t *testing.T) {
 	}
 	_, total, err := repo.loadIgnoredErrorCounts(ctx, filter, cfg)
 	require.NoError(t, err)
-	require.EqualValues(t, 18, total)
+	require.EqualValues(t, 31, total)
 	byModel, total, err := repo.loadIgnoredErrorCountsByPlatformModel(ctx, filter, cfg)
 	require.NoError(t, err)
-	require.EqualValues(t, 18, total)
-	require.EqualValues(t, 18, byModel["openai\x00mixed"])
+	require.EqualValues(t, 31, total)
+	require.EqualValues(t, 31, byModel["openai\x00mixed"])
 	_, byDimension, err := repo.loadIgnoredErrorCountsByMatrixKey(ctx, filter, cfg, service.ChannelMonitorV2GroupByPlatform)
 	require.NoError(t, err)
-	require.EqualValues(t, 18, byDimension[channelMonitorV2MatrixKey{platform: "openai"}])
+	require.EqualValues(t, 31, byDimension[channelMonitorV2MatrixKey{platform: "openai"}])
 }

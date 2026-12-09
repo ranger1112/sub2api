@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"sort"
 	"strings"
 	"time"
@@ -12,7 +11,7 @@ import (
 
 const (
 	ChannelMonitorV2OtherModel         = "__other__"
-	ChannelMonitorV2TaxonomyVersion    = 2
+	ChannelMonitorV2TaxonomyVersion    = 3
 	ChannelMonitorV2MinTaxonomyVersion = 1
 )
 
@@ -94,8 +93,6 @@ type ChannelMonitorV2Metric struct {
 	SuccessRequests          int64                   `json:"success_requests"`
 	ErrorRequests            int64                   `json:"error_requests"`
 	RequestCount             int64                   `json:"request_count"`
-	ScoringRequestCount      *int64                  `json:"scoring_request_count,omitempty"`
-	CacheObserved            bool                    `json:"cache_observed"`
 	InputTokens              int64                   `json:"input_tokens"`
 	OutputTokens             int64                   `json:"output_tokens"`
 	CacheCreationTokens      int64                   `json:"cache_creation_tokens"`
@@ -123,16 +120,12 @@ type ChannelMonitorV2Latency struct {
 }
 
 type ChannelMonitorV2Health struct {
-	Overall               string `json:"overall"`
-	ErrorRate             string `json:"error_rate"`
-	TTFT                  string `json:"ttft"`
-	Cache                 string `json:"cache"`
-	SampleStatus          string `json:"sample_status"`
-	ErrorRateSampleStatus string `json:"error_rate_sample_status"`
-	TTFTSampleStatus      string `json:"ttft_sample_status"`
-	CacheSampleStatus     string `json:"cache_sample_status"`
+	Overall   string `json:"overall"`
+	ErrorRate string `json:"error_rate"`
+	TTFT      string `json:"ttft"`
+	Cache     string `json:"cache"`
 	// Score is 0–100 when samples are sufficient; omitted/null when unknown.
-	// Overall blends only eligible error-rate and TTFT p50 signals.
+	// Overall blends error-rate, TTFT p50, and cache rate (weights in Thresholds).
 	Score          *float64                         `json:"score,omitempty"`
 	ErrorRateScore *float64                         `json:"error_rate_score,omitempty"`
 	TTFTScore      *float64                         `json:"ttft_score,omitempty"`
@@ -152,11 +145,10 @@ type ChannelMonitorV2HealthThresholds struct {
 	WarningTTFTMs  int64 `json:"warning_ttft_ms"`
 	CriticalTTFTMs int64 `json:"critical_ttft_ms"`
 	// WarningCacheRate / CriticalCacheRate: cache rate below these → warning/critical bands.
-	// Higher cache rate is better; zero defaults disable cache warning bands.
+	// Higher cache rate is better; defaults 20% warning / 5% critical.
 	WarningCacheRate  float64 `json:"warning_cache_rate"`
 	CriticalCacheRate float64 `json:"critical_cache_rate"`
-	// ErrorWeight and TTFTWeight are normalized over available signals.
-	// CacheWeight is retained for compatibility but does not affect overall health.
+	// ErrorWeight + TTFTWeight + CacheWeight should sum to 1.0.
 	ErrorWeight float64 `json:"error_weight"`
 	TTFTWeight  float64 `json:"ttft_weight"`
 	CacheWeight float64 `json:"cache_weight"`
@@ -650,13 +642,11 @@ func redactChannelMonitorV2Metric(m *ChannelMonitorV2Metric, hideThroughput bool
 	m.SuccessRequests = 0
 	m.ErrorRequests = 0
 	m.RequestCount = 0
-	m.ScoringRequestCount = nil
 	m.InputTokens = 0
 	m.OutputTokens = 0
 	m.CacheCreationTokens = 0
 	m.CacheReadTokens = 0
 	m.TokenCount = 0
-	m.CacheObserved = m.CacheObserved || m.CacheRateDenominator > 0
 	m.CacheRateNumerator = 0
 	m.CacheRateDenominator = 0
 	// Latency sample_count is also a volume signal.
@@ -811,7 +801,8 @@ func DefaultChannelMonitorV2HealthThresholds() ChannelMonitorV2HealthThresholds 
 		TargetTTFTMs:      3000,
 		WarningTTFTMs:     3000,
 		CriticalTTFTMs:    10000,
-		// Cache bands are opt-in and independent from overall health.
+		// A zero/zero cache threshold means cache misses do not affect health
+		// until an operator explicitly configures cache scoring.
 		WarningCacheRate:  0,
 		CriticalCacheRate: 0,
 		ErrorWeight:       0.60,
@@ -870,16 +861,8 @@ func NormalizeChannelMonitorV2HealthThresholds(in ChannelMonitorV2HealthThreshol
 	if in.CriticalCacheRate > in.WarningCacheRate {
 		in.CriticalCacheRate = in.WarningCacheRate
 	}
-	for _, weight := range []*float64{&in.ErrorWeight, &in.TTFTWeight, &in.CacheWeight} {
-		if math.IsNaN(*weight) || math.IsInf(*weight, 0) || *weight < 0 {
-			*weight = 0
-		}
-	}
-	if in.ErrorWeight == 0 && in.TTFTWeight == 0 {
-		in.ErrorWeight, in.TTFTWeight = def.ErrorWeight, def.TTFTWeight
-		if in.CacheWeight == 0 {
-			in.CacheWeight = def.CacheWeight
-		}
+	if in.ErrorWeight <= 0 && in.TTFTWeight <= 0 && in.CacheWeight <= 0 {
+		in.ErrorWeight, in.TTFTWeight, in.CacheWeight = def.ErrorWeight, def.TTFTWeight, def.CacheWeight
 	}
 	return in
 }
@@ -981,37 +964,18 @@ func ChannelMonitorV2HealthForWithThresholds(metrics ChannelMonitorV2Metric, thr
 		Overall: "unknown", ErrorRate: "unknown", TTFT: "unknown", Cache: "unknown",
 		MinimumSample: thresholds.MinimumSample, Thresholds: thresholds,
 	}
-	requests := metrics.RequestCount
-	if metrics.ScoringRequestCount != nil {
-		requests = *metrics.ScoringRequestCount
-	}
-	result.SampleStatus = "no_data"
-	if metrics.RequestCount > 0 || requests > 0 {
-		result.SampleStatus = "insufficient_sample"
-	}
-	result.ErrorRateSampleStatus = result.SampleStatus
-	result.TTFTSampleStatus = "no_data"
-	if metrics.TTFT.SampleCount > 0 && (metrics.TTFT.P50Ms != nil || metrics.TTFT.P95Ms != nil) {
-		result.TTFTSampleStatus = "insufficient_sample"
-	}
-	result.CacheSampleStatus = "not_applicable"
-	if metrics.CacheObserved || metrics.CacheRateDenominator > 0 {
-		result.CacheSampleStatus = "insufficient_sample"
-	}
-	if requests < result.MinimumSample {
+	if metrics.RequestCount < result.MinimumSample {
 		return result
 	}
-	result.SampleStatus = "sufficient"
-	result.ErrorRateSampleStatus = "sufficient"
 
 	type scored struct {
 		score  float64
 		weight float64
 		band   string
 	}
-	parts := make([]scored, 0, 2)
+	parts := make([]scored, 0, 3)
 
-	if requests >= result.MinimumSample {
+	if metrics.RequestCount >= result.MinimumSample {
 		s := errorRateScore(metrics.ErrorRate, thresholds.CriticalErrorRate)
 		result.ErrorRateScore = &s
 		result.ErrorRate = healthBand(metrics.ErrorRate, thresholds.WarningErrorRate, thresholds.CriticalErrorRate)
@@ -1026,7 +990,6 @@ func ChannelMonitorV2HealthForWithThresholds(metrics ChannelMonitorV2Metric, thr
 			ttftMs = metrics.TTFT.P95Ms
 		}
 		if ttftMs != nil {
-			result.TTFTSampleStatus = "sufficient"
 			s := ttftP50Score(float64(*ttftMs), float64(thresholds.TargetTTFTMs), float64(thresholds.CriticalTTFTMs))
 			result.TTFTScore = &s
 			result.TTFT = healthBand(float64(*ttftMs), float64(thresholds.WarningTTFTMs), float64(thresholds.CriticalTTFTMs))
@@ -1034,44 +997,30 @@ func ChannelMonitorV2HealthForWithThresholds(metrics ChannelMonitorV2Metric, thr
 		}
 	}
 	// Cache: need a meaningful denominator; higher rate is better.
-	if metrics.CacheObserved || metrics.CacheRateDenominator > 0 {
-		result.CacheSampleStatus = "sufficient"
+	if metrics.CacheRateDenominator >= result.MinimumSample {
 		s := cacheRateScore(metrics.CacheRate)
+		if thresholds.WarningCacheRate <= 0 && thresholds.CriticalCacheRate <= 0 {
+			// A zero/zero cache threshold means "do not penalize cache misses".
+			s = 100
+		}
 		result.CacheScore = &s
+		// Invert for healthBand (lower is worse): use (1 - rate) against warning/critical floors.
 		result.Cache = cacheRateBand(metrics.CacheRate, thresholds.WarningCacheRate, thresholds.CriticalCacheRate)
+		parts = append(parts, scored{score: s, weight: thresholds.CacheWeight, band: result.Cache})
 	}
 
 	if len(parts) == 0 {
 		return result
 	}
-	var maxWeight float64
-	for _, p := range parts {
-		maxWeight = math.Max(maxWeight, p.weight)
-	}
-	if maxWeight <= 0 {
-		// Configured weights can belong only to missing signals (for example,
-		// TTFT-only weighting on non-stream traffic). Still score eligible signals.
-		for i := range parts {
-			parts[i].weight = 1
-		}
-		maxWeight = 1
-	}
 	var weightSum, scoreSum float64
 	for _, p := range parts {
-		weight := p.weight / maxWeight
-		weightSum += weight
-		scoreSum += weight * p.score
+		weightSum += p.weight
+		scoreSum += p.weight * p.score
+	}
+	if weightSum <= 0 {
+		return result
 	}
 	overall := scoreSum / weightSum
-	// A sampled availability/latency alert must not disappear in the blend.
-	for _, p := range parts {
-		switch p.band {
-		case "critical":
-			overall = math.Min(overall, math.Nextafter(50, 0))
-		case "warning":
-			overall = math.Min(overall, math.Nextafter(80, 0))
-		}
-	}
 	result.Score = &overall
 	result.Overall = scoreBand(overall)
 	return result

@@ -149,10 +149,10 @@ const channelMonitorV2RepairRollupVerifySQL = `
  SELECT COUNT(*) FROM minutes FULL JOIN rollups USING(bucket_start,platform,group_id,model)
  WHERE COALESCE(minutes.n,0) <> COALESCE(rollups.n,0)`
 
-const channelMonitorV2RepairVerifySQL = channelMonitorV2ClassifiedErrorsSQL + `,
+var channelMonitorV2RepairVerifySQL = channelMonitorV2ClassifiedErrorsSQL + `,
  raw AS (SELECT bucket_start, platform, group_id, model, COUNT(*) AS n FROM classified GROUP BY 1,2,3,4),
  metrics AS (SELECT bucket_start, platform, group_id, model, error_requests AS n FROM channel_monitor_v2_metrics_1m WHERE bucket_start >= $1 AND bucket_start < $2),
- categories AS (SELECT bucket_start, platform, group_id, model, SUM(error_requests) AS n, (BOOL_AND(taxonomy_version IN (1,2)) AND COUNT(DISTINCT taxonomy_version) = 1) AS known FROM channel_monitor_v2_error_metrics_1m WHERE bucket_start >= $1 AND bucket_start < $2 GROUP BY 1,2,3,4)
+ categories AS (SELECT bucket_start, platform, group_id, model, SUM(error_requests) AS n, (BOOL_AND(taxonomy_version BETWEEN ` + fmt.Sprint(service.ChannelMonitorV2MinTaxonomyVersion) + ` AND ` + fmt.Sprint(service.ChannelMonitorV2TaxonomyVersion) + `) AND COUNT(DISTINCT taxonomy_version) = 1) AS known FROM channel_monitor_v2_error_metrics_1m WHERE bucket_start >= $1 AND bucket_start < $2 GROUP BY 1,2,3,4)
  SELECT COUNT(*) FROM raw FULL JOIN metrics USING (bucket_start, platform, group_id, model)
  FULL JOIN categories USING (bucket_start, platform, group_id, model)
  WHERE COALESCE(raw.n,0) <> COALESCE(metrics.n,0) OR COALESCE(raw.n,0) <> COALESCE(categories.n,0) OR categories.known IS FALSE`

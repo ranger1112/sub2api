@@ -2,7 +2,6 @@ import { apiClient } from './client'
 
 export type MonitorRange = '90m' | '24h' | '7d' | '30d'
 export type HealthState = 'unknown' | 'healthy' | 'warning' | 'critical'
-export type MonitorSampleStatus = 'no_data' | 'insufficient_sample' | 'sufficient' | 'not_applicable'
 /** Fine-grained score band for multi-stop green→yellow→red gradients (score0..score10). */
 export type HealthScoreBand =
   | 'unknown'
@@ -38,8 +37,6 @@ export interface MonitorMetric {
   success_requests: number
   error_requests: number
   request_count: number
-  /** Eligible requests; omitted/redacted in public responses. */
-  scoring_request_count?: number
   token_count: number
   rpm: number
   tpm: number
@@ -47,8 +44,6 @@ export interface MonitorMetric {
   cache_rate: number
   cache_rate_numerator: number
   cache_rate_denominator: number
-  /** Preserves cache applicability when public token counts are redacted. */
-  cache_observed?: boolean
   ttft: LatencyMetric
   duration: LatencyMetric
   upstream_affected_requests?: number
@@ -56,10 +51,6 @@ export interface MonitorMetric {
 }
 
 export interface MonitorHealth {
-  sample_status?: MonitorSampleStatus
-  error_rate_sample_status?: MonitorSampleStatus
-  ttft_sample_status?: MonitorSampleStatus
-  cache_sample_status?: MonitorSampleStatus
   overall: HealthState
   error_rate: HealthState
   ttft: HealthState

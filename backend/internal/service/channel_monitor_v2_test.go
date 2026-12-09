@@ -201,9 +201,9 @@ func TestChannelMonitorV2ErrorTaxonomyPriority(t *testing.T) {
 	}
 }
 
-func TestChannelMonitorV2HealthBlendsErrorAndTTFTWithoutCache(t *testing.T) {
-	// error 3%/5% → 40; ttft p50 2s → 100; cache is independent.
-	// overall = (0.6*40 + 0.2*100) / 0.8 = 55 → warning
+func TestChannelMonitorV2HealthBlendsErrorTTFTAndCache(t *testing.T) {
+	// error 3%/5% → 40; ttft p50 2s → 100; cache 50% → 50
+	// overall = (0.6*40 + 0.2*100 + 0.2*50) / 1.0 = 54 → warning
 	p50 := int64(2000)
 	p95 := int64(9000)
 	thresholds := ChannelMonitorV2HealthThresholds{
@@ -233,7 +233,7 @@ func TestChannelMonitorV2HealthBlendsErrorAndTTFTWithoutCache(t *testing.T) {
 	require.NotNil(t, health.Score)
 	require.NotNil(t, health.CacheScore)
 	require.InDelta(t, 50.0, *health.CacheScore, 0.01)
-	require.InDelta(t, 55.0, *health.Score, 0.01)
+	require.InDelta(t, 54.0, *health.Score, 0.01)
 	require.Equal(t, "warning", health.Overall)
 
 	// Perfect signals → 100
@@ -263,15 +263,9 @@ func TestChannelMonitorV2HealthRequiresRequestSamples(t *testing.T) {
 				metrics.CacheRateDenominator = 448
 			}
 			health := ChannelMonitorV2HealthForWithThresholds(metrics, thresholds)
-			wantSample, wantCache := "no_data", "not_applicable"
-			if requestCount > 0 {
-				wantSample, wantCache = "insufficient_sample", "insufficient_sample"
-			}
 			require.Equal(t, ChannelMonitorV2Health{
 				Overall: "unknown", ErrorRate: "unknown", TTFT: "unknown", Cache: "unknown",
 				MinimumSample: 50, Thresholds: NormalizeChannelMonitorV2HealthThresholds(thresholds),
-				SampleStatus: wantSample, ErrorRateSampleStatus: wantSample,
-				TTFTSampleStatus: "no_data", CacheSampleStatus: wantCache,
 			}, health)
 		})
 	}
@@ -300,16 +294,10 @@ func TestChannelMonitorV2HealthMinimumSampleBoundaries(t *testing.T) {
 				CacheRateDenominator: 20000,
 				TTFT:                 ChannelMonitorV2Latency{SampleCount: 20000, P50Ms: &p50},
 			}
-			wantSample := "insufficient_sample"
-			if metrics.RequestCount == 0 {
-				wantSample = "no_data"
-			}
 			health := ChannelMonitorV2HealthForWithThresholds(metrics, thresholds)
 			require.Equal(t, ChannelMonitorV2Health{
 				Overall: "unknown", ErrorRate: "unknown", TTFT: "unknown", Cache: "unknown",
 				MinimumSample: test.wantMinimum, Thresholds: NormalizeChannelMonitorV2HealthThresholds(thresholds),
-				SampleStatus: wantSample, ErrorRateSampleStatus: wantSample,
-				TTFTSampleStatus: "insufficient_sample", CacheSampleStatus: "insufficient_sample",
 			}, health)
 
 			metrics.RequestCount = test.wantMinimum
@@ -323,7 +311,7 @@ func TestChannelMonitorV2HealthMinimumSampleBoundaries(t *testing.T) {
 			require.NotNil(t, health.TTFTScore)
 			require.NotNil(t, health.CacheScore)
 			require.NotNil(t, health.Score)
-			require.InDelta(t, 100.0, *health.Score, 0.01)
+			require.InDelta(t, 80.0, *health.Score, 0.01)
 			require.Equal(t, "healthy", health.Overall)
 		})
 	}
@@ -367,7 +355,7 @@ func TestChannelMonitorV2DefaultHealthThresholdsAreTolerant(t *testing.T) {
 	require.Equal(t, "healthy", health.Cache)
 	require.Equal(t, "healthy", health.Overall)
 	require.NotNil(t, health.CacheScore)
-	require.Zero(t, *health.CacheScore)
+	require.InDelta(t, 100.0, *health.CacheScore, 0.01)
 }
 
 func TestErrorRateTTFTAndCacheScoreHelpers(t *testing.T) {

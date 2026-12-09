@@ -1,6 +1,6 @@
 <template>
   <section
-    class="card monitor-health-palette flex min-h-[360px] flex-col overflow-visible !rounded-3xl !border-0 !p-6 shadow-sm ring-1 ring-gray-900/5 dark:!bg-dark-800 dark:ring-dark-700"
+    class="card flex min-h-[360px] flex-col overflow-visible !rounded-3xl !border-0 !p-6 shadow-sm ring-1 ring-gray-900/5 dark:!bg-dark-800 dark:ring-dark-700"
   >
     <div class="card-header mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3 !border-0 !p-0">
       <div class="min-w-0">
@@ -57,17 +57,17 @@
             :class="showThroughput ? 'matrix-row--with-tps' : ''"
           >
             <div class="dimension-cell flex min-w-0 items-center gap-2 bg-white dark:bg-dark-800" :title="rowLabel(entry.row)">
-              <span :class="['status-dot', cellClass(entry.row.health, entry.row.metrics.request_count, entry.row.metrics)]" :title="sampleReason(entry.row.health, entry.row.metrics)"></span>
+              <span :class="['status-dot', cellClass(entry.row.health, entry.row.metrics.request_count, entry.row.metrics)]"></span>
               <strong class="truncate text-xs font-semibold text-gray-800 dark:text-gray-100">{{ rowLabel(entry.row) }}</strong>
             </div>
-            <strong :title="sampleReason(entry.row.health, entry.row.metrics, 'success')" class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300">
-              {{ successRate(entry.row.metrics, entry.row.health) }}
+            <strong class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300">
+              {{ successRate(entry.row.metrics) }}
             </strong>
             <strong
               class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300"
-              :title="sampleReason(entry.row.health, entry.row.metrics, 'ttft') || latencyPrivacy(entry.row.metrics.ttft)"
+              :title="latencyPrivacy(entry.row.metrics.ttft)"
             >
-              {{ formatMonitorMetric(entry.row.metrics, 'ttft', entry.row.health) }}
+              {{ formatMs(entry.row.metrics.ttft.p50_ms) }}
             </strong>
             <strong
               v-if="showThroughput"
@@ -78,9 +78,8 @@
             </strong>
             <strong
               class="summary-value bg-white text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-gray-300"
-              :title="sampleReason(entry.row.health, entry.row.metrics, 'cache')"
             >
-              {{ formatMonitorMetric(entry.row.metrics, 'cache', entry.row.health) }}
+              {{ formatPercent(entry.row.metrics.cache_rate) }}
             </strong>
             <div class="pulse-track grid items-stretch" :style="pulseStyle">
               <span
@@ -88,7 +87,7 @@
                 :key="slot.start"
                 class="pulse-cell relative rounded-sm border-0 p-0 outline-offset-1"
                 :class="[
-                  slot.bucket ? cellClass(slot.bucket.health, slot.bucket.metrics.request_count, slot.bucket.metrics) : 'health-no-data',
+                  slot.bucket ? cellClass(slot.bucket.health, slot.bucket.metrics.request_count, slot.bucket.metrics) : 'health-unknown',
                   slot.bucket ? 'has-data' : 'is-empty',
                 ]"
                 tabindex="0"
@@ -104,13 +103,12 @@
                 <span class="pulse-tooltip" role="tooltip">
                   <template v-if="slot.bucket">
                     <span class="pulse-tooltip-line pulse-tooltip-title">{{ formatBucketRange(slot.start) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.matrix.scoreLine', { score: formatScore(slot.bucket.health, slot.bucket.metrics) }) }}</span>
-                    <span v-if="sampleReason(slot.bucket.health, slot.bucket.metrics)" class="pulse-tooltip-line">{{ sampleReason(slot.bucket.health, slot.bucket.metrics) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.successRateValue', { value: successRate(slot.bucket.metrics, slot.bucket.health) }) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.ttftValue', { value: ttftPrivacy(slot.bucket.metrics, slot.bucket.health) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.matrix.scoreLine', { score: formatScore(slot.bucket.health) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.successRateValue', { value: successRate(slot.bucket.metrics) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.ttftValue', { value: latencyPrivacy(slot.bucket.metrics.ttft) }) }}</span>
                     <span v-if="showThroughput" class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.tpsValue', { value: formatTps(slot.bucket.metrics.tpm) }) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.cacheRateValue', { value: formatMonitorMetric(slot.bucket.metrics, 'cache', slot.bucket.health) }) }}</span>
-                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatMonitorErrorRate(slot.bucket.metrics, slot.bucket.health) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.cacheRateValue', { value: formatPercent(slot.bucket.metrics.cache_rate) }) }}</span>
+                    <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(slot.bucket.metrics.error_rate) }) }}</span>
                     <span v-if="showThroughput" class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.rpmValue', { value: formatRate(slot.bucket.metrics.rpm) }) }}</span>
                     <span class="pulse-tooltip-line">{{ t('channelMonitorV2.metrics.durationValue', { value: latencyPrivacy(slot.bucket.metrics.duration) }) }}</span>
                   </template>
@@ -131,9 +129,6 @@
         />
       </div>
 
-      <p class="mt-3 text-[11px] text-gray-500 dark:text-gray-400" data-testid="matrix-sampling-explanation">
-        {{ t('channelMonitorV2.matrix.samplingExplanation', { bucket: bucketLabel }) }}
-      </p>
       <div class="mt-4 flex flex-col gap-2" :aria-label="t('channelMonitorV2.matrix.legendAria')">
         <div class="flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400">
           <span class="shrink-0">{{ t('channelMonitorV2.matrix.bad') }}</span>
@@ -144,9 +139,6 @@
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score10"></i>{{ t('channelMonitorV2.matrix.healthyLegend') }}</span>
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score6"></i>{{ t('channelMonitorV2.matrix.warningLegend') }}</span>
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-score2"></i>{{ t('channelMonitorV2.matrix.criticalLegend') }}</span>
-          <span class="inline-flex items-center gap-1.5"><i class="status-dot health-no-data"></i>{{ t('channelMonitorV2.matrix.noDataLegend') }}</span>
-          <span class="inline-flex items-center gap-1.5"><i class="status-dot health-insufficient-sample"></i>{{ t('channelMonitorV2.matrix.insufficientSampleLegend') }}</span>
-          <span class="inline-flex items-center gap-1.5"><i class="status-dot health-not-applicable"></i>{{ t('channelMonitorV2.matrix.notApplicableLegend') }}</span>
           <span class="inline-flex items-center gap-1.5"><i class="status-dot health-unknown"></i>{{ t('channelMonitorV2.matrix.unknownLegend') }}</span>
         </div>
       </div>
@@ -174,7 +166,6 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import '@/features/channel-monitor-v2/monitorHealth.css'
 import { computed, reactive, ref, watch } from 'vue'
 import type {
   LatencyMetric,
@@ -188,11 +179,9 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Icon from '@/components/icons/Icon.vue'
 import {
   formatLatencyPrivacy,
-  formatMonitorMetric,
-  formatMonitorErrorRate,
-  healthSampleReasonKey,
-  healthSampleStatus,
-  monitorMetricValue,
+  formatMonitorMs,
+  formatMonitorPercent,
+  formatMonitorSuccessRateFromError,
   formatMonitorThroughput,
   formatMonitorTokensPerSecond,
   tokensPerSecondFromTpm,
@@ -369,19 +358,19 @@ function rowKey(row: MonitorMatrixRow): string {
   return [row.platform, row.group_id || 0, row.model || ''].join(':')
 }
 
-function successRate(metrics: MonitorMetric, health: MonitorHealth): string {
-  return formatMonitorMetric(metrics, 'success', health)
+function successRate(metrics: MonitorMetric): string {
+  // Empty traffic: no request count and no throughput signal.
+  // When throughput is hidden for privacy, still show success from error_rate.
+  const noCount = metrics.request_count <= 0
+  const noTP = (metrics.rpm || 0) <= 0 && (metrics.tpm || 0) <= 0
+  if (noCount && noTP && props.showThroughput) return '-'
+  return formatMonitorSuccessRateFromError(metrics.error_rate)
 }
 
-function sampleReason(health: MonitorHealth, metrics: MonitorMetric, mode: HealthMode = props.healthMode): string {
-  const key = healthSampleReasonKey(health, mode, metrics)
-  return key ? t(key) : ''
-}
-
-function formatScore(health: MonitorHealth, metrics: MonitorMetric): string {
-  if (healthSampleStatus(health, props.healthMode, metrics) !== 'sufficient') return '—'
+function formatScore(health: MonitorHealth): string {
   const score = healthModeScore(health, props.healthMode)
-  return score == null ? '—' : `${Math.floor(score)}`
+  if (score == null) return '—'
+  return `${Math.round(score)}`
 }
 
 function bucketTooltip(bucket: MonitorMatrixBucket): string {
@@ -392,18 +381,16 @@ function bucketTooltipLines(bucket: MonitorMatrixBucket): string[] {
   const metrics = bucket.metrics
   const lines = [
     formatBucketRange(bucket.bucket_start),
-    t('channelMonitorV2.matrix.scoreLine', { score: formatScore(bucket.health, metrics) }),
-    t('channelMonitorV2.metrics.successRateValue', { value: successRate(metrics, bucket.health) }),
-    t('channelMonitorV2.metrics.ttftValue', { value: ttftPrivacy(metrics, bucket.health) }),
+    t('channelMonitorV2.matrix.scoreLine', { score: formatScore(bucket.health) }),
+    t('channelMonitorV2.metrics.successRateValue', { value: successRate(metrics) }),
+    t('channelMonitorV2.metrics.ttftValue', { value: latencyPrivacy(metrics.ttft) }),
   ]
-  const reason = sampleReason(bucket.health, metrics)
-  if (reason) lines.splice(2, 0, reason)
   if (props.showThroughput) {
     lines.push(t('channelMonitorV2.metrics.tpsValue', { value: formatTps(metrics.tpm) }))
   }
   lines.push(
-    t('channelMonitorV2.metrics.cacheRateValue', { value: formatMonitorMetric(metrics, 'cache', bucket.health) }),
-    t('channelMonitorV2.metrics.errorRateValue', { value: formatMonitorErrorRate(metrics, bucket.health) }),
+    t('channelMonitorV2.metrics.cacheRateValue', { value: formatPercent(metrics.cache_rate) }),
+    t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(metrics.error_rate) }),
   )
   if (props.showThroughput) {
     lines.push(t('channelMonitorV2.metrics.rpmValue', { value: formatRate(metrics.rpm) }))
@@ -443,12 +430,12 @@ function positionTooltip(event: MouseEvent | FocusEvent) {
   floatingTooltip.y = rect.top - 10
 }
 
-function ttftPrivacy(metric: MonitorMetric, health: MonitorHealth): string {
-  return monitorMetricValue(metric, 'ttft', health) == null ? '—' : latencyPrivacy(metric.ttft)
-}
-
 function latencyPrivacy(metric: LatencyMetric) {
   return formatLatencyPrivacy(metric.p50_ms, metric.p90_ms, metric.avg_ms, metric.p95_ms)
+}
+
+function formatPercent(value: number) {
+  return formatMonitorPercent(value)
 }
 
 function formatRate(value: number) {
@@ -462,6 +449,10 @@ function formatTps(tpm: number | null | undefined) {
 function exactTps(tpm: number | null | undefined) {
   const tps = tokensPerSecondFromTpm(tpm)
   return Intl.NumberFormat(locale.value || undefined, { maximumFractionDigits: 3 }).format(tps)
+}
+
+function formatMs(value: number | null) {
+  return formatMonitorMs(value)
 }
 
 function formatAxisTime(value: string) {
@@ -514,6 +505,38 @@ function formatBucketRange(value: string) {
   width: 0.5rem;
   flex: none;
   border-radius: 9999px;
+}
+
+/* Multi-stop green → yellow → red (score10 best … score0 worst) */
+.health-score10 { background: #16a34a; }
+.health-score9  { background: #22c55e; }
+.health-score8  { background: #4ade80; }
+.health-score7  { background: #a3e635; }
+.health-score6  { background: #facc15; }
+.health-score5  { background: #fbbf24; }
+.health-score4  { background: #f59e0b; }
+.health-score3  { background: #f97316; }
+.health-score2  { background: #fb7185; }
+.health-score1  { background: #f87171; }
+.health-score0  { background: rgb(239, 67, 67); }
+/* Coarse fallbacks (older payloads without score) */
+.health-healthy  { background: #22c55e; }
+.health-warning  { background: #f59e0b; }
+.health-critical { background: #ef4444; }
+.health-unknown  { background: #9ca3af; }
+
+.score-legend {
+  background: linear-gradient(
+    90deg,
+    rgb(239, 67, 67) 0%,
+    #f87171 15%,
+    #f97316 30%,
+    #f59e0b 45%,
+    #facc15 55%,
+    #a3e635 70%,
+    #22c55e 85%,
+    #16a34a 100%
+  );
 }
 
 .pulse-cell {

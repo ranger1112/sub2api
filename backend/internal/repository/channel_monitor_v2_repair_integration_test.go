@@ -116,7 +116,7 @@ func TestChannelMonitorV2RepairCategoryOnly(t *testing.T) {
 		}
 	}
 	var count int
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM channel_monitor_v2_error_metrics_rollup WHERE bucket_start >= $1 AND bucket_start < $2 AND taxonomy_version=2`, day, end).Scan(&count))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM channel_monitor_v2_error_metrics_rollup WHERE bucket_start >= $1 AND bucket_start < $2 AND taxonomy_version=$3`, day, end, service.ChannelMonitorV2TaxonomyVersion).Scan(&count))
 	require.Equal(t, 8, count) // two categories in each of four fixed tiers
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM channel_monitor_v2_error_metrics_rollup WHERE (bucket_start < $1 OR bucket_start >= $2) AND taxonomy_version=1`, day, end).Scan(&count))
 	require.Equal(t, 8, count)
@@ -128,14 +128,14 @@ func TestChannelMonitorV2RepairCategoryOnly(t *testing.T) {
 	require.Equal(t, rollupAfter, snapshot("channel_monitor_v2_error_metrics_rollup"))
 
 	// Unknown versions and mixed versions within one minute key fail closed.
-	exec(`UPDATE channel_monitor_v2_error_metrics_1m SET taxonomy_version=3 WHERE bucket_start >= $1 AND bucket_start < $2`, day, end)
+	exec(`UPDATE channel_monitor_v2_error_metrics_1m SET taxonomy_version=$3 WHERE bucket_start >= $1 AND bucket_start < $2`, day, end, service.ChannelMonitorV2TaxonomyVersion+1)
 	_, err = repo.RepairErrorCategoriesDay(ctx, day, now, true)
 	require.ErrorContains(t, err, "disagree")
-	exec(`UPDATE channel_monitor_v2_error_metrics_1m SET taxonomy_version=2 WHERE bucket_start >= $1 AND bucket_start < $2`, day, end)
+	exec(`UPDATE channel_monitor_v2_error_metrics_1m SET taxonomy_version=$3 WHERE bucket_start >= $1 AND bucket_start < $2`, day, end, service.ChannelMonitorV2TaxonomyVersion)
 	exec(`UPDATE channel_monitor_v2_error_metrics_1m SET taxonomy_version=1 WHERE bucket_start >= $1 AND bucket_start < $2 AND error_category='context_limit'`, day, end)
 	_, err = repo.RepairErrorCategoriesDay(ctx, day, now, true)
 	require.ErrorContains(t, err, "disagree")
-	exec(`UPDATE channel_monitor_v2_error_metrics_1m SET taxonomy_version=2 WHERE bucket_start >= $1 AND bucket_start < $2`, day, end)
+	exec(`UPDATE channel_monitor_v2_error_metrics_1m SET taxonomy_version=$3 WHERE bucket_start >= $1 AND bucket_start < $2`, day, end, service.ChannelMonitorV2TaxonomyVersion)
 
 	// Retained aggregate counts prove missing source rows; never overwrite them.
 	exec(`DELETE FROM ops_error_logs WHERE request_id='context'`)
@@ -164,19 +164,20 @@ func TestChannelMonitorV2RepairCategoryOnly(t *testing.T) {
 	require.Zero(t, report.Matched)
 	require.Empty(t, report.After)
 
-	// Disjoint v1/v2 minute contributions may share a parent rollup bucket.
+	// Disjoint v1/v2/v3 minute contributions may share a parent rollup bucket.
 	// They are not duplicate versions of a minute and must remain repairable.
 	exec(`INSERT INTO ops_error_logs(request_id,created_at,platform,model,error_phase,error_type,status_code,error_message) VALUES
 	 ('mixed-one',$1,'openai','mixed','upstream','upstream_error',401,'invalid api key'),
-	 ('mixed-two',$1+INTERVAL '1 minute','openai','mixed','upstream','upstream_error',401,'invalid api key')`, day.Add(time.Hour))
-	exec(`INSERT INTO channel_monitor_v2_metrics_1m(bucket_start,platform,model,error_requests) VALUES ($1,'openai','mixed',1),($1+INTERVAL '1 minute','openai','mixed',1)`, day.Add(time.Hour))
-	exec(`INSERT INTO channel_monitor_v2_error_metrics_1m(bucket_start,platform,model,error_category,taxonomy_version,error_requests) VALUES ($1,'openai','mixed','authentication',1,1),($1+INTERVAL '1 minute','openai','mixed','authentication',2,1)`, day.Add(time.Hour))
+	 ('mixed-two',$1+INTERVAL '1 minute','openai','mixed','upstream','upstream_error',401,'invalid api key'),
+	 ('mixed-three',$1+INTERVAL '2 minutes','openai','mixed','upstream','upstream_error',401,'invalid api key')`, day.Add(time.Hour))
+	exec(`INSERT INTO channel_monitor_v2_metrics_1m(bucket_start,platform,model,error_requests) VALUES ($1,'openai','mixed',1),($1+INTERVAL '1 minute','openai','mixed',1),($1+INTERVAL '2 minutes','openai','mixed',1)`, day.Add(time.Hour))
+	exec(`INSERT INTO channel_monitor_v2_error_metrics_1m(bucket_start,platform,model,error_category,taxonomy_version,error_requests) VALUES ($1,'openai','mixed','authentication',1,1),($1+INTERVAL '1 minute','openai','mixed','authentication',2,1),($1+INTERVAL '2 minutes','openai','mixed','authentication',$2,1)`, day.Add(time.Hour), service.ChannelMonitorV2TaxonomyVersion)
 	for _, seconds := range channelMonitorV2FixedRollupSeconds {
 		exec(channelMonitorV2ErrorRollupSQL, fmt.Sprintf("%d seconds", seconds), seconds, day, end)
 	}
 	report, err = repo.RepairErrorCategoriesDay(ctx, day, now, true)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, report.Matched)
+	require.EqualValues(t, 3, report.Matched)
 	require.Zero(t, report.Reclassified)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM channel_monitor_v2_error_metrics_rollup WHERE taxonomy_version=1`).Scan(&count))
 	require.Zero(t, count)

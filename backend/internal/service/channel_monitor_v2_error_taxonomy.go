@@ -28,6 +28,19 @@ func ClassifyChannelMonitorV2Error(input ChannelMonitorV2ErrorInput) string {
 	if channelMonitorV2ContainsAny(text, "context window", "context length", "maximum prompt length", "too many tokens", "max_tokens") {
 		return "context_limit"
 	}
+	localRequest := strings.EqualFold(strings.TrimSpace(input.ErrorSource), "client_request") &&
+		owner != "provider" && input.UpstreamStatusCode == 0 && !input.HasUpstreamEvidence
+	if localRequest && ((input.StatusCode == 403 && channelMonitorV2ContainsAny(text, "insufficient account balance", "insufficient_balance")) ||
+		(input.StatusCode == 429 && channelMonitorV2ContainsAny(text, "api_key_quota_exhausted", "insufficient_quota", "api key 额度已用完"))) {
+		return "quota_or_balance"
+	}
+	// Only the new model match is guarded; preserve the existing category order.
+	if (input.StatusCode == 400 || input.StatusCode == 404) &&
+		(input.UpstreamStatusCode == 0 || input.UpstreamStatusCode == 400 || input.UpstreamStatusCode == 404) &&
+		!channelMonitorV2ContainsAny(text, "timeout", "deadline exceeded", "error code: 524", "gateway time-out", "gateway timeout", "transport", "stream_read_error", "connection reset", "connection refused", "tls", "http2", "missing terminal event", "unexpected eof") &&
+		channelMonitorV2ContainsAny(normalizeModelNotFoundBody([]byte(text)), "model not found", "modelnotfound", "unknown model", "unknownmodel", "unknown provider for model", "model is not supported", openAICodexPlanGatedModelPhrase) {
+		return "model_unsupported"
+	}
 	if channelMonitorV2ContainsAny(text, "failed to deserialize", "missing required parameter", "invalid request", "invalid_request", "tool_choice") {
 		return "invalid_request"
 	}
@@ -37,10 +50,7 @@ func ClassifyChannelMonitorV2Error(input ChannelMonitorV2ErrorInput) string {
 	if channelMonitorV2ContainsAny(text, "group not allowed", "group_not_allowed", "group access") {
 		return "group_access"
 	}
-	localBalance := strings.EqualFold(strings.TrimSpace(input.ErrorSource), "client_request") &&
-		input.StatusCode == 403 && owner != "provider" && input.UpstreamStatusCode == 0 && !input.HasUpstreamEvidence &&
-		channelMonitorV2ContainsAny(text, "insufficient account balance", "insufficient_balance")
-	if localBalance || channelMonitorV2ContainsAny(text, "run out of credits", "insufficient balance", "insufficient quota", "subscription", "quota exceeded", "billing hard limit") {
+	if channelMonitorV2ContainsAny(text, "run out of credits", "insufficient balance", "insufficient quota", "subscription", "quota exceeded", "billing hard limit") {
 		return "quota_or_balance"
 	}
 	if channelMonitorV2ContainsAny(text, "no available accounts", "no healthy account", "no healthy upstream account", "failover budget exhausted", "account pool") {

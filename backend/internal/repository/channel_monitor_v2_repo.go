@@ -219,10 +219,7 @@ func (r *channelMonitorV2Repository) GetDimensions(ctx context.Context, filter s
 
 func (r *channelMonitorV2Repository) GetSnapshot(ctx context.Context, filter service.ChannelMonitorV2Filter, cfg service.ChannelMonitorV2Config, admin bool) (*service.ChannelMonitorV2Snapshot, error) {
 	if channelMonitorV2RestrictedGroupScopeEmpty(filter, cfg) {
-		return &service.ChannelMonitorV2Snapshot{
-			Health: service.ChannelMonitorV2HealthForWithThresholds(service.ChannelMonitorV2Metric{}, cfg.HealthThresholds),
-			Trend:  []service.ChannelMonitorV2TrendPoint{},
-		}, nil
+		return &service.ChannelMonitorV2Snapshot{Trend: []service.ChannelMonitorV2TrendPoint{}}, nil
 	}
 	coverage, err := r.loadCoverage(ctx, filter)
 	if err != nil {
@@ -1357,7 +1354,7 @@ func (a *metricAccumulator) metric(minutes float64, admin bool) service.ChannelM
 	if minutes <= 0 {
 		minutes = 1
 	}
-	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, ScoringRequestCount: &requests, CacheObserved: denom > 0, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
+	m := service.ChannelMonitorV2Metric{SuccessRequests: a.success, ErrorRequests: a.errors, RequestCount: requests, InputTokens: a.input, OutputTokens: a.output, CacheCreationTokens: a.cacheCreation, CacheReadTokens: a.cacheRead, TokenCount: tokens, RPM: float64(requests) / minutes, TPM: float64(tokens) / minutes, CacheRateNumerator: a.cacheRead, CacheRateDenominator: denom, TTFT: latencyMetric(a.ttftSum, a.ttftCount, a.hist["ttft"]), Duration: latencyMetric(a.durationSum, a.durationCount, a.hist["duration"])}
 	if requests > 0 {
 		m.ErrorRate = float64(a.errors) / float64(requests)
 		m.SuccessRate = float64(a.success) / float64(requests)
@@ -1422,12 +1419,7 @@ func applyIgnoredErrors(m *service.ChannelMonitorV2Metric, ignoredCount int64) {
 	if countedErrors < 0 {
 		countedErrors = 0
 	}
-	scoringRequests := m.SuccessRequests + countedErrors
-	m.ScoringRequestCount = &scoringRequests
-	m.ErrorRate = 0
-	if scoringRequests > 0 {
-		m.ErrorRate = float64(countedErrors) / float64(scoringRequests)
-	}
+	m.ErrorRate = float64(countedErrors) / float64(m.RequestCount)
 	// Keep SuccessRate = SuccessRequests / RequestCount when absolute success is
 	// known; fall back to residual only if SuccessRequests was never populated.
 	if m.SuccessRequests > 0 || m.ErrorRequests >= m.RequestCount {
@@ -1468,7 +1460,7 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCounts(
 	query := fmt.Sprintf(
 		`SELECT %s, e.platform, e.model, SUM(e.error_requests)
 		 FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e %s
-		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN 1 AND $%d
+		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN `+fmt.Sprint(service.ChannelMonitorV2MinTaxonomyVersion)+` AND $%d
 		 GROUP BY %s`,
 		bucketExpr, where, catIdx, taxIdx, groupBy,
 	)
@@ -1511,7 +1503,7 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCountsByPlatformModel(
 	query := fmt.Sprintf(
 		`SELECT e.platform, e.model, SUM(e.error_requests)
 		 FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e %s
-		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN 1 AND $%d
+		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN `+fmt.Sprint(service.ChannelMonitorV2MinTaxonomyVersion)+` AND $%d
 		 GROUP BY e.platform, e.model`,
 		where, catIdx, taxIdx,
 	)
@@ -1564,7 +1556,7 @@ func (r *channelMonitorV2Repository) loadIgnoredErrorCountsByMatrixKey(
 	query := fmt.Sprintf(
 		`SELECT %s, e.platform, e.group_id, e.model, SUM(e.error_requests)
 		 FROM `+channelMonitorV2ErrorMetricsTable(filter)+` e %s
-		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN 1 AND $%d
+		 AND e.error_category = ANY($%d) AND e.taxonomy_version BETWEEN `+fmt.Sprint(service.ChannelMonitorV2MinTaxonomyVersion)+` AND $%d
 		 GROUP BY %s`,
 		bucketExpr, where, catIdx, taxIdx, groupSQL,
 	)

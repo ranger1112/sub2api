@@ -287,18 +287,23 @@ WITH dedup AS (
     AND NOT current_error.is_count_tokens
     AND (COALESCE(current_error.status_code, 0) >= 400 OR current_error.error_type = 'cyber_policy')
   ORDER BY COALESCE(NULLIF(current_error.request_id, ''), 'error:' || current_error.id::text), current_error.created_at DESC, current_error.id DESC
+), normalized AS (
+  SELECT *, regexp_replace(translate(text, E'_-\n\r\t', '     '), '[[:space:]]+', ' ', 'g') AS normalized_text FROM dedup
 ), classified AS (
   SELECT *, CASE
     -- Keep in lockstep with service.ClassifyChannelMonitorV2Error needles.
     WHEN error_type = 'cyber_policy' OR text LIKE ANY(ARRAY['%content policy%','%content_policy%','%safety policy%','%moderation%','%blocked keyword%']) THEN 'content_policy'
     WHEN status_code = 401 OR upstream_status_code = 401 OR text LIKE ANY(ARRAY['%unauthorized%','%invalid api key%','%invalid_api_key%','%authentication%','%api_key_disabled%']) THEN 'authentication'
     WHEN text LIKE ANY(ARRAY['%context window%','%context length%','%maximum prompt length%','%too many tokens%','%max_tokens%']) THEN 'context_limit'
+    WHEN error_source = 'client_request' AND COALESCE(error_owner, '') <> 'provider' AND upstream_status_code = 0 AND NOT upstream_evidence
+      AND ((status_code = 403 AND text LIKE ANY(ARRAY['%insufficient account balance%','%insufficient\_balance%']))
+        OR (status_code = 429 AND text LIKE ANY(ARRAY['%api\_key\_quota\_exhausted%','%insufficient\_quota%','%api key 额度已用完%']))) THEN 'quota_or_balance'
+    WHEN status_code IN (400,404) AND upstream_status_code IN (0,400,404)
+      AND NOT (text LIKE ANY(ARRAY['%timeout%','%deadline exceeded%','%error code: 524%','%gateway time-out%','%gateway timeout%','%transport%','%stream_read_error%','%connection reset%','%connection refused%','%tls%','%http2%','%missing terminal event%','%unexpected eof%']))
+      AND normalized_text LIKE ANY(ARRAY['%model not found%','%modelnotfound%','%unknown model%','%unknownmodel%','%unknown provider for model%','%model is not supported%','%model is not supported when using codex%']) THEN 'model_unsupported'
     WHEN text LIKE ANY(ARRAY['%failed to deserialize%','%missing required parameter%','%invalid request%','%invalid_request%','%tool_choice%']) THEN 'invalid_request'
     WHEN text LIKE ANY(ARRAY['%does not support the requested model%','%not supported by any configured account%','%model not supported%','%unsupported model%']) THEN 'model_unsupported'
     WHEN text LIKE ANY(ARRAY['%group not allowed%','%group_not_allowed%','%group access%']) THEN 'group_access'
-    WHEN error_source = 'client_request' AND status_code = 403 AND COALESCE(error_owner, '') <> 'provider'
-      AND upstream_status_code = 0 AND NOT upstream_evidence
-      AND text LIKE ANY(ARRAY['%insufficient account balance%','%insufficient\_balance%']) THEN 'quota_or_balance'
     WHEN text LIKE ANY(ARRAY['%run out of credits%','%insufficient balance%','%insufficient quota%','%subscription%','%quota exceeded%','%billing hard limit%']) THEN 'quota_or_balance'
     WHEN text LIKE ANY(ARRAY['%no available accounts%','%no healthy account%','%no healthy upstream account%','%failover budget exhausted%','%account pool%']) THEN 'account_pool_unavailable'
     WHEN status_code = 429 OR upstream_status_code = 429 OR text LIKE ANY(ARRAY['%rate limit%','%rate_limit%','%high demand%','%overloaded%','%concurrency limit%','%capacity%']) THEN 'rate_or_capacity'
@@ -310,7 +315,7 @@ WITH dedup AS (
     WHEN upstream_status_code >= 500 OR (error_owner = 'provider' AND status_code >= 500) THEN 'upstream_5xx'
     WHEN status_code >= 500 OR error_type = 'internal' OR error_owner = 'system' THEN 'internal'
     ELSE 'other' END AS category
-  FROM dedup
+  FROM normalized
   WHERE bucket_start >= $1 AND bucket_start < $2
 )`
 

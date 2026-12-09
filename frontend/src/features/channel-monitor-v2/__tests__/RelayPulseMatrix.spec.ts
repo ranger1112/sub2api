@@ -27,14 +27,7 @@ const i18nT = (key: string, params?: Record<string, unknown>) => {
     'channelMonitorV2.matrix.healthyLegend': '健康',
     'channelMonitorV2.matrix.warningLegend': '警告',
     'channelMonitorV2.matrix.criticalLegend': '异常',
-    'channelMonitorV2.matrix.noDataLegend': '无数据',
-    'channelMonitorV2.matrix.insufficientSampleLegend': '样本不足',
-    'channelMonitorV2.matrix.notApplicableLegend': '不适用',
     'channelMonitorV2.matrix.unknownLegend': '未知',
-    'channelMonitorV2.matrix.samplingExplanation': '行汇总按所选窗口评分，每格按{bucket}独立评分',
-    'channelMonitorV2.sampleStatus.no_data': '该区间无流量',
-    'channelMonitorV2.sampleStatus.insufficient_sample': '有效样本不足',
-    'channelMonitorV2.sampleStatus.not_applicable': '不适用',
   }
   const template = map[key] || key
   return template.replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? ''))
@@ -141,94 +134,11 @@ describe('RelayPulseMatrix', () => {
     expect(cells[0].classes().some((c) => c.startsWith('health-score'))).toBe(true)
     // Redacted user payloads may have request_count=0 but still include score.
     expect(cells[1].classes().some((c) => c.startsWith('health-score'))).toBe(true)
-    expect(cells[2].classes()).toContain('health-no-data')
+    expect(cells[2].classes()).toContain('health-unknown')
 
     // No click-to-open modal
     await cells[0].trigger('click')
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-
-    for (const [score, label, band] of [[49.99999999999999, '49', 'score4'], [50, '50', 'score5'], [79.99999999999999, '79', 'score7'], [80, '80', 'score8']] as const) {
-      const row = wrapper.props('rows')[0]
-      const capped = { ...health, score, sample_status: 'sufficient' as const }
-      await wrapper.setProps({ rows: [{ ...row, health: capped, buckets: [{ ...row.buckets[0], health: capped }] }] })
-      expect(wrapper.find('.pulse-cell').classes()).toContain(`health-${band}`)
-      expect(wrapper.find('.pulse-cell').text()).toContain(`评分 ${label}`)
-    }
-  })
-})
-
-describe('RelayPulseMatrix sample evidence', () => {
-  it('keeps explicit insufficient samples neutral and missing cache absent in redacted rows', () => {
-    const redacted = { ...metrics(0), rpm: 0, tpm: 0, cache_observed: false, cache_rate_denominator: 0 }
-    const insufficient: MonitorHealth = {
-      ...health, sample_status: 'insufficient_sample', error_rate_sample_status: 'insufficient_sample',
-      cache_sample_status: 'not_applicable',
-    }
-    const wrapper = mount(RelayPulseMatrix, {
-      props: {
-        rows: [{ platform: 'openai', metrics: redacted, health: insufficient, buckets: [
-          { bucket_start: '2026-08-01T00:00:00Z', metrics: redacted, health: insufficient },
-          { bucket_start: '2026-08-01T00:01:00Z', metrics: redacted, health: { ...insufficient, sample_status: 'no_data', error_rate_sample_status: 'no_data' } },
-        ] }],
-        coverage: {
-          requested_start: '2026-08-01T00:00:00Z', requested_end: '2026-08-01T00:02:00Z',
-          coverage_start: '2026-08-01T00:00:00Z', data_through: '2026-08-01T00:02:00Z',
-          computed_at: '2026-08-01T00:02:00Z', aggregation_lag_seconds: 0, coverage_complete: true, bucket_seconds: 60,
-        },
-        healthMode: 'overall', showThroughput: false,
-      },
-    })
-    const cells = wrapper.findAll('.pulse-cell')
-    expect(cells[0].classes()).toContain('health-insufficient-sample')
-    expect(cells[0].attributes('title')).toContain('有效样本不足')
-    expect(cells[0].text()).toContain('评分 —')
-    expect(cells[0].text()).toContain('缓存率 —')
-    expect(cells[1].text()).toContain('成功率 —')
-    expect(cells[1].text()).not.toContain('100.0%')
-    expect(cells[1].classes()).toContain('health-no-data')
-    expect(wrapper.find('.dimension-cell .status-dot').classes()).toContain('health-insufficient-sample')
-  })
-})
-
-describe('RelayPulseMatrix independent sampling windows', () => {
-  it('separates a rated row from neutral buckets and explains the actual bucket size', async () => {
-    const rated: MonitorHealth = { ...health, score: 90, sample_status: 'sufficient' }
-    const wrapper = mount(RelayPulseMatrix, {
-      props: {
-        rows: [{ platform: 'openai', metrics: metrics(100), health: rated, buckets: [
-          { bucket_start: '2026-08-01T00:00:00Z', metrics: metrics(1), health: { ...rated, sample_status: 'insufficient_sample' } },
-          { bucket_start: '2026-08-01T00:05:00Z', metrics: metrics(0), health: { ...rated, sample_status: 'no_data', error_rate_sample_status: 'no_data' } },
-          { bucket_start: '2026-08-01T00:10:00Z', metrics: metrics(0), health: { ...rated, sample_status: 'not_applicable' } },
-          { bucket_start: '2026-08-01T00:15:00Z', metrics: metrics(0), health: { overall: 'unknown', error_rate: 'unknown', ttft: 'unknown', minimum_sample: 20 } },
-        ] }],
-        coverage: {
-          requested_start: '2026-08-01T00:00:00Z', requested_end: '2026-08-01T00:25:00Z',
-          coverage_start: '2026-08-01T00:00:00Z', data_through: '2026-08-01T00:25:00Z',
-          computed_at: '2026-08-01T00:25:00Z', aggregation_lag_seconds: 0, coverage_complete: true, bucket_seconds: 300,
-        },
-        healthMode: 'overall', showThroughput: false,
-      },
-    })
-    expect(wrapper.find('.dimension-cell .status-dot').classes()).toContain('health-score9')
-    const cells = wrapper.findAll('.pulse-cell')
-    expect(cells.map((cell) => cell.classes().find((name) => name.startsWith('health-')))).toEqual([
-      'health-insufficient-sample', 'health-no-data', 'health-not-applicable', 'health-insufficient-sample', 'health-no-data',
-    ])
-    expect(cells[0].attributes('aria-label')).toContain('有效样本不足')
-    expect(cells[0].attributes('title')).toContain('成功率 0.00%')
-    expect(cells[0].attributes('title')).toContain('评分 —')
-    expect(cells[1].attributes('aria-label')).toContain('该区间无流量')
-    expect(cells[2].attributes('aria-label')).toContain('不适用')
-    expect(cells[3].attributes('title')).toContain('评分 —')
-    const legend = wrapper.find('[aria-label="图例"]')
-    expect(legend.text()).toContain('无数据')
-    expect(legend.text()).toContain('样本不足')
-    expect(legend.text()).toContain('不适用')
-    expect(legend.text()).toContain('未知')
-    expect(wrapper.find('[data-testid="matrix-sampling-explanation"]').text()).toContain('5分钟')
-    await wrapper.setProps({ coverage: { ...wrapper.props('coverage'), bucket_seconds: 600 } })
-    expect(wrapper.find('[data-testid="matrix-sampling-explanation"]').text()).toContain('10分钟')
-    wrapper.unmount()
   })
 })
 

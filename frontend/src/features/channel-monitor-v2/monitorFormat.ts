@@ -6,7 +6,7 @@
  * request/error/token counts in user-facing surfaces.
  */
 
-import type { HealthScoreBand, HealthState, MonitorHealth, MonitorMetric, MonitorSampleStatus } from '@/api/channelMonitorV2'
+import type { HealthScoreBand, HealthState, MonitorHealth, MonitorMetric } from '@/api/channelMonitorV2'
 import { formatCompactNumber } from '@/utils/format'
 
 export function monitorIntlLocale(): string {
@@ -85,7 +85,7 @@ export function scoreToBand(score: number | null | undefined): HealthScoreBand {
   if (score == null || Number.isNaN(score)) return 'unknown'
   const clamped = Math.max(0, Math.min(100, score))
   // 0–100 → score0..score10 (11 stops for green→yellow→red gradient)
-  const band = Math.floor(clamped / 10)
+  const band = Math.round(clamped / 10)
   return `score${Math.max(0, Math.min(10, band))}` as HealthScoreBand
 }
 
@@ -108,90 +108,79 @@ export function healthModeScore(
   return health.score ?? null
 }
 
-export function hasMonitorTraffic(metric?: MonitorMetric): boolean {
-  return Boolean(metric && (
-    metric.request_count > 0 || metric.rpm > 0 || metric.tpm > 0 ||
-    metric.error_rate > 0 || metric.ttft?.p50_ms != null || metric.duration?.p50_ms != null
-  ))
-}
-
-/** Never infer cache applicability from redacted token counts or a zero rate. */
-export function hasObservedCache(metric: MonitorMetric): boolean {
-  return metric.cache_observed ?? metric.cache_rate_denominator > 0
-}
-
-function healthModeState(health: MonitorHealth, mode: HealthDisplayMode): HealthState {
-  if (mode === 'success') return health.error_rate
-  if (mode === 'ttft') return health.ttft
-  if (mode === 'cache') return health.cache ?? 'unknown'
-  return health.overall
-}
-
-/** Explicit server evidence wins over scores, counts and mixed-version fallbacks. */
-export function healthSampleStatus(
-  health: MonitorHealth,
-  mode: HealthDisplayMode,
-  metric?: MonitorMetric,
-  requestCount = metric?.request_count ?? 0,
-): MonitorSampleStatus {
-  const explicit = mode === 'overall' ? health.sample_status
-    : mode === 'success' ? health.error_rate_sample_status
-      : mode === 'ttft' ? health.ttft_sample_status : health.cache_sample_status
-  if (explicit) return explicit
-  if (mode === 'ttft' && !metric && healthModeScore(health, mode) == null) return 'not_applicable'
-  if (mode === 'cache' && metric && !hasObservedCache(metric)) return 'not_applicable'
-  if (mode === 'ttft' && metric && metric.ttft.p50_ms == null) {
-    return hasMonitorTraffic(metric) ? 'not_applicable' : 'no_data'
-  }
-  // Older servers' scores/coarse states are evidence, not a license to score
-  // unknown low-volume buckets from their numeric rates on the client.
-  if (healthModeScore(health, mode) != null) return 'sufficient'
-  if (requestCount > 0 && requestCount < health.minimum_sample) return 'insufficient_sample'
-  if (healthModeState(health, mode) !== 'unknown') return 'sufficient'
-  return requestCount > 0 || hasMonitorTraffic(metric) ? 'insufficient_sample' : 'no_data'
-}
-
-export function healthSampleReasonKey(health: MonitorHealth, mode: HealthDisplayMode, metric?: MonitorMetric): string {
-  const status = healthSampleStatus(health, mode, metric)
-  return status === 'sufficient' ? '' : `channelMonitorV2.sampleStatus.${status}`
-}
-
-export function healthDisplayState(health: MonitorHealth, mode: HealthDisplayMode, metric?: MonitorMetric): HealthState {
-  if (healthSampleStatus(health, mode, metric) !== 'sufficient') return 'unknown'
-  return healthModeState(health, mode)
-}
-
 export function healthScoreClass(
   health: MonitorHealth,
   mode: HealthDisplayMode,
   requestCount: number,
   metric?: MonitorMetric,
 ): string {
-  const status = healthSampleStatus(health, mode, metric, requestCount)
-  if (status !== 'sufficient') return `health-${status.replace(/_/g, '-')}`
   const score = healthModeScore(health, mode)
-  return score == null ? healthStateClass(healthModeState(health, mode)) : `health-${scoreToBand(score)}`
+  // Sync-only traffic has no first-token samples. Never paint TTFT as red/empty-fail.
+  if (mode === 'ttft' && score == null && metric?.ttft?.p50_ms == null) return 'health-unknown'
+  if (score == null) {
+    // A public response may redact request_count, and a short bucket may be
+    // below the server's minimum scoring sample. Preserve a visible status for
+    // buckets that still carry metrics instead of turning all traffic gray.
+    const coarse =
+      mode === 'success'
+        ? health.error_rate
+        : mode === 'cache'
+          ? health.cache
+          : mode === 'ttft'
+            ? health.ttft
+            : health.overall
+    if (coarse !== 'unknown') return healthStateClass(coarse)
+    if (requestCount <= 0 && !hasMonitorTraffic(metric)) return 'health-unknown'
+    return provisionalHealthClass(health, mode, metric)
+  }
+  return `health-${scoreToBand(score)}`
 }
 
-/** Observed low-volume rates remain useful; missing observations do not become zero. */
-export function monitorMetricValue(metric: MonitorMetric, mode: Exclude<HealthDisplayMode, 'overall'>, health?: MonitorHealth): number | null {
-  const status = health && healthSampleStatus(health, mode, metric)
-  if (status === 'no_data' || status === 'not_applicable') return null
-  if (mode === 'cache') return hasObservedCache(metric) ? metric.cache_rate : null
-  if (mode === 'ttft') return metric.ttft.p50_ms
-  if (!health && !hasMonitorTraffic(metric)) return null
-  return metric.error_rate
+function hasMonitorTraffic(metric?: MonitorMetric): boolean {
+  if (!metric) return false
+  return Boolean(
+    metric.request_count > 0 ||
+      metric.rpm > 0 ||
+      metric.tpm > 0 ||
+      metric.error_rate > 0 ||
+      metric.ttft.p50_ms != null ||
+      metric.duration.p50_ms != null,
+  )
 }
 
-export function formatMonitorMetric(metric: MonitorMetric, mode: Exclude<HealthDisplayMode, 'overall'>, health?: MonitorHealth): string {
-  const value = monitorMetricValue(metric, mode, health)
-  if (value == null) return '—'
-  return mode === 'ttft' ? formatMonitorMs(value) : formatMonitorPercent(mode === 'success' ? 1 - value : value)
-}
-
-export function formatMonitorErrorRate(metric: MonitorMetric, health?: MonitorHealth): string {
-  const value = monitorMetricValue(metric, 'success', health)
-  return value == null ? '—' : formatMonitorPercent(value)
+/** Coarse fallback for low-volume buckets whose exact score is unavailable. */
+function provisionalHealthClass(
+  health: MonitorHealth,
+  mode: HealthDisplayMode,
+  metric?: MonitorMetric,
+): string {
+  if (!metric) return 'health-unknown'
+  const thresholds = health.thresholds
+  if (mode === 'success') {
+    const errorRate = metric.error_rate || 0
+    if (errorRate >= (thresholds?.critical_error_rate ?? 0.05)) return 'health-critical'
+    if (errorRate >= (thresholds?.warning_error_rate ?? 0.02)) return 'health-warning'
+    return 'health-healthy'
+  }
+  if (mode === 'cache') {
+    const cacheRate = metric.cache_rate || 0
+    if (cacheRate < (thresholds?.critical_cache_rate ?? 0.05)) return 'health-critical'
+    if (cacheRate < (thresholds?.warning_cache_rate ?? 0.2)) return 'health-warning'
+    return 'health-healthy'
+  }
+  if (mode === 'ttft') {
+    const p50 = metric.ttft.p50_ms
+    if (p50 == null) return 'health-unknown'
+    if (p50 >= (thresholds?.critical_ttft_ms ?? 6000)) return 'health-critical'
+    if (p50 >= (thresholds?.warning_ttft_ms ?? 4000)) return 'health-warning'
+    return 'health-healthy'
+  }
+  // Overall fallback follows the server's coarse health inputs. Error rate is
+  // the safest signal when a bucket is too small for a weighted score.
+  const errorRate = metric.error_rate || 0
+  if (errorRate >= (thresholds?.critical_error_rate ?? 0.05)) return 'health-critical'
+  if (errorRate >= (thresholds?.warning_error_rate ?? 0.02)) return 'health-warning'
+  return 'health-healthy'
 }
 
 /** Missing first-token samples are "not applicable", not a failed latency budget. */

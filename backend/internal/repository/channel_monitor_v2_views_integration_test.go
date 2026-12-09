@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestChannelMonitorV2ViewsShareScoring(t *testing.T) {
+func TestChannelMonitorV2ViewsShareIgnoredErrorFilter(t *testing.T) {
 	ctx := context.Background()
 	db, err := sql.Open("postgres", integrationDSN)
 	require.NoError(t, err)
@@ -40,11 +40,10 @@ func TestChannelMonitorV2ViewsShareScoring(t *testing.T) {
 	for _, tc := range []struct {
 		name                                string
 		success, errors, ignored, ttftCount int64
-		wantSample, wantTTFT                string
 	}{
-		{"sampled", 80, 20, 10, 80, "sufficient", "sufficient"},
-		{"low effective sample", 3, 97, 97, 3, "insufficient_sample", "insufficient_sample"},
-		{"all ignored", 0, 100, 100, 0, "insufficient_sample", "no_data"},
+		{"sampled", 80, 20, 10, 80},
+		{"few successes retain raw sample gate", 3, 97, 97, 3},
+		{"all ignored retain raw sample gate", 0, 100, 100, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec(`DELETE FROM channel_monitor_v2_metrics_rollup; DELETE FROM channel_monitor_v2_error_metrics_rollup; DELETE FROM channel_monitor_v2_latency_histograms_rollup`)
@@ -66,17 +65,18 @@ func TestChannelMonitorV2ViewsShareScoring(t *testing.T) {
 			for _, h := range []service.ChannelMonitorV2Health{models.Items[0].Health, matrix.Items[0].Health, matrix.Items[0].Buckets[0].Health, snapshot.Trend[0].Health} {
 				require.Equal(t, snapshot.Health, h)
 			}
-			require.Equal(t, tc.wantSample, snapshot.Health.SampleStatus)
-			require.Equal(t, tc.wantTTFT, snapshot.Health.TTFTSampleStatus)
-			require.Equal(t, "not_applicable", snapshot.Health.CacheSampleStatus)
-			require.Equal(t, tc.success+tc.errors-tc.ignored, *snapshot.Metrics.ScoringRequestCount)
-			require.Equal(t, tc.success+tc.errors, snapshot.Metrics.RequestCount)
-			if tc.wantSample == "sufficient" {
-				require.InDelta(t, 10.0/90.0, snapshot.Metrics.ErrorRate, .00001)
-				require.InDelta(t, .8, snapshot.Metrics.SuccessRate, .00001)
-			} else {
-				require.Nil(t, snapshot.Health.Score)
-				require.Equal(t, "unknown", snapshot.Health.Overall)
+			requests := tc.success + tc.errors
+			wantErrorRate := float64(tc.errors-tc.ignored) / float64(requests)
+			for _, metric := range []service.ChannelMonitorV2Metric{snapshot.Metrics, snapshot.Trend[0].Metrics, models.Items[0].Metrics, matrix.Items[0].Metrics, matrix.Items[0].Buckets[0].Metrics} {
+				require.Equal(t, requests, metric.RequestCount)
+				require.Equal(t, tc.errors, metric.ErrorRequests)
+				require.InDelta(t, wantErrorRate, metric.ErrorRate, .00001)
+				require.InDelta(t, float64(tc.success)/float64(requests), metric.SuccessRate, .00001)
+			}
+			require.NotNil(t, snapshot.Health.Score)
+			if tc.ignored == tc.errors {
+				require.Equal(t, "healthy", snapshot.Health.Overall)
+				require.Equal(t, 100.0, *snapshot.Health.Score)
 			}
 		})
 	}

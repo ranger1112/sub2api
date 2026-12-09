@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <div class="monitor-health-palette space-y-6 pb-12">
+    <div class="space-y-6 pb-12">
       <!-- Ops-style elevated shell: title toolbar + filters (mirrors OpsDashboardHeader) -->
       <section
         class="card sticky top-0 z-20 !rounded-3xl !border-0 p-0 shadow-sm ring-1 ring-gray-900/5 backdrop-blur-sm dark:!bg-dark-800 dark:ring-dark-700 supports-[backdrop-filter]:bg-white/95 dark:supports-[backdrop-filter]:bg-dark-800/95"
@@ -202,17 +202,16 @@
       >
         <MetricCell
           :label="t('channelMonitorV2.metrics.successRate')"
-          :value="formatMonitorMetric(snapshot.metrics, 'success', snapshot.health)"
-          :detail="sampleReason(snapshot.health, 'success', snapshot.metrics) || t('channelMonitorV2.metrics.errorRateValue', { value: formatMonitorErrorRate(snapshot.metrics, snapshot.health) })"
-          :title="sampleReason(snapshot.health, 'success', snapshot.metrics)"
-          :state="healthDisplayState(snapshot.health, 'success', snapshot.metrics)"
+          :value="formatPercent(1 - snapshot.metrics.error_rate)"
+          :detail="t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(snapshot.metrics.error_rate) })"
+          :state="snapshot.health.error_rate"
         />
         <MetricCell
           :label="t('channelMonitorV2.metrics.ttftP50')"
-          :value="formatMonitorMetric(snapshot.metrics, 'ttft', snapshot.health)"
-          :detail="sampleReason(snapshot.health, 'ttft', snapshot.metrics) || latencyKpiSecondary(snapshot.metrics.ttft)"
-          :title="sampleReason(snapshot.health, 'ttft', snapshot.metrics) || latencyDetail(snapshot.metrics.ttft)"
-          :state="healthDisplayState(snapshot.health, 'ttft', snapshot.metrics)"
+          :value="formatMs(snapshot.metrics.ttft.p50_ms)"
+          :detail="latencyKpiSecondary(snapshot.metrics.ttft)"
+          :title="latencyDetail(snapshot.metrics.ttft)"
+          :state="ttftCellState(snapshot.health.ttft, snapshot.metrics.ttft)"
         />
         <MetricCell
           v-if="showThroughput"
@@ -223,10 +222,9 @@
         />
         <MetricCell
           :label="t('channelMonitorV2.metrics.cacheRate')"
-          :value="formatMonitorMetric(snapshot.metrics, 'cache', snapshot.health)"
-          :detail="sampleReason(snapshot.health, 'cache', snapshot.metrics) || t('channelMonitorV2.metrics.cacheDetail')"
-          :title="sampleReason(snapshot.health, 'cache', snapshot.metrics)"
-          :state="healthDisplayState(snapshot.health, 'cache', snapshot.metrics)"
+          :value="formatPercent(snapshot.metrics.cache_rate)"
+          :detail="t('channelMonitorV2.metrics.cacheDetail')"
+          :state="snapshot.health.cache || snapshot.health.overall"
         />
         <MetricCell
           v-if="showThroughput"
@@ -310,7 +308,7 @@
                 >
                   <td>
                     <div class="flex items-center gap-2">
-                      <span :class="statusDot(row.health, row.metrics)" :title="sampleReason(row.health, 'overall', row.metrics)"></span>
+                      <span :class="statusDot(row.health)" aria-hidden="true"></span>
                       <div>
                         <span class="block text-xs text-gray-500 dark:text-dark-400">{{ row.platform }}</span>
                         <strong class="font-semibold text-gray-900 dark:text-white">
@@ -319,16 +317,16 @@
                       </div>
                     </div>
                   </td>
-                  <td :title="sampleReason(rowHealth(row), 'success', row.metrics)">
-                    <span class="block">{{ formatMonitorMetric(row.metrics, 'success', rowHealth(row)) }}</span>
-                    <small class="text-xs text-gray-400">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatMonitorErrorRate(row.metrics, rowHealth(row)) }) }}</small>
+                  <td>
+                    <span class="block">{{ formatPercent(1 - row.metrics.error_rate) }}</span>
+                    <small class="text-xs text-gray-400">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(row.metrics.error_rate) }) }}</small>
                   </td>
-                  <td :title="sampleReason(rowHealth(row), 'ttft', row.metrics)">
-                    <span class="block">{{ formatMonitorMetric(row.metrics, 'ttft', rowHealth(row)) }}</span>
+                  <td>
+                    <span class="block">{{ formatMs(row.metrics.ttft.p50_ms) }}</span>
                     <small class="text-xs text-gray-400">{{ latencyDetail(row.metrics.ttft) }}</small>
                   </td>
                   <td v-if="showThroughput" :title="exactTps(row.metrics.tpm)">{{ formatTps(row.metrics.tpm) }}</td>
-                  <td :title="sampleReason(rowHealth(row), 'cache', row.metrics)">{{ formatMonitorMetric(row.metrics, 'cache', rowHealth(row)) }}</td>
+                  <td>{{ formatPercent(row.metrics.cache_rate) }}</td>
                   <td v-if="showThroughput">{{ formatRate(row.metrics.rpm) }}</td>
                 </tr>
               </tbody>
@@ -420,16 +418,16 @@
                       >{{ t('channelMonitorV2.currentUser') }}</span>
                     </strong>
                   </td>
-                  <td :title="sampleReason(rowHealth(row), 'success', row.metrics)">
-                    <span class="block">{{ formatMonitorMetric(row.metrics, 'success', rowHealth(row)) }}</span>
-                    <small class="text-xs text-gray-400">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatMonitorErrorRate(row.metrics, rowHealth(row)) }) }}</small>
+                  <td>
+                    <span class="block">{{ formatPercent(1 - row.metrics.error_rate) }}</span>
+                    <small class="text-xs text-gray-400">{{ t('channelMonitorV2.metrics.errorRateValue', { value: formatPercent(row.metrics.error_rate) }) }}</small>
                   </td>
-                  <td :title="sampleReason(rowHealth(row), 'ttft', row.metrics)">
-                    <span class="block">{{ formatMonitorMetric(row.metrics, 'ttft', rowHealth(row)) }}</span>
+                  <td>
+                    <span class="block">{{ formatMs(row.metrics.ttft.p50_ms) }}</span>
                     <small class="text-xs text-gray-400">{{ latencyDetail(row.metrics.ttft) }}</small>
                   </td>
                   <td v-if="showThroughput" :title="exactTps(row.metrics.tpm)">{{ formatTps(row.metrics.tpm) }}</td>
-                  <td :title="sampleReason(rowHealth(row), 'cache', row.metrics)">{{ formatMonitorMetric(row.metrics, 'cache', rowHealth(row)) }}</td>
+                  <td>{{ formatPercent(row.metrics.cache_rate) }}</td>
                   <td v-if="showThroughput">{{ formatRate(row.metrics.rpm) }}</td>
                 </tr>
               </tbody>
@@ -472,14 +470,13 @@ import MetricCell from '@/features/channel-monitor-v2/MetricCell.vue'
 import MonitorRankBadge from '@/features/channel-monitor-v2/MonitorRankBadge.vue'
 import MonitorTrendChart from '@/features/channel-monitor-v2/MonitorTrendChart.vue'
 import RelayPulseMatrix from '@/features/channel-monitor-v2/RelayPulseMatrix.vue'
-import '@/features/channel-monitor-v2/monitorHealth.css'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { isChannelMonitorThroughputHidden, isChannelMonitorUserRankingHidden } from '@/utils/featureFlags'
 import * as api from '@/api/channelMonitorV2'
 import type {
-  MonitorMetric,
+  HealthState,
   MonitorDimensions,
   MonitorErrorRow,
   MonitorFilter,
@@ -494,17 +491,14 @@ import type {
 import {
   formatLatencyKpiSecondary,
   formatLatencyPrivacy,
+  formatMonitorMs,
   formatMonitorPercent,
   formatMonitorThroughput,
   formatMonitorTokensPerSecond,
   tokensPerSecondFromTpm,
   healthScoreClass,
   monitorErrorCategoryLabel,
-  formatMonitorMetric,
-  formatMonitorErrorRate,
-  healthDisplayState,
-  healthSampleReasonKey,
-  type HealthDisplayMode,
+  ttftDisplayState,
 } from '@/features/channel-monitor-v2/monitorFormat'
 
 type Tab = 'models' | 'errors' | 'users'
@@ -850,13 +844,11 @@ function exactTps(tpm: number | null | undefined) {
 function formatPercent(value: number) {
   return formatMonitorPercent(value)
 }
-function rowHealth(row: MonitorModelRow | MonitorUserRow): MonitorHealth | undefined {
-  return 'health' in row ? row.health : undefined
+function formatMs(value: number | null) {
+  return formatMonitorMs(value)
 }
-function sampleReason(health: MonitorHealth | undefined, mode: HealthDisplayMode, metric: MonitorMetric): string {
-  if (!health) return ''
-  const key = healthSampleReasonKey(health, mode, metric)
-  return key ? t(key) : ''
+function ttftCellState(state: HealthState | undefined, metric: { p50_ms: number | null; sample_count?: number }) {
+  return ttftDisplayState(state, metric)
 }
 function latencyDetail(metric: {
   p50_ms: number | null
@@ -882,8 +874,17 @@ function formatTime(value: string) {
     minute: '2-digit',
   }).format(new Date(value))
 }
-function statusDot(health: MonitorHealth, metric: MonitorMetric) {
-  return `status-dot ${healthScoreClass(health, 'overall', metric.request_count, metric)}`
+function statusDot(health?: MonitorHealth | HealthState) {
+  if (!health || typeof health === 'string') {
+    return `status-dot health-${health || 'unknown'}`
+  }
+  // Prefer multi-band score when available; otherwise fall back to the coarse
+  // overall state for mixed-version/older payloads.
+  const klass =
+    health.score != null
+      ? healthScoreClass(health, 'overall', 0)
+      : `health-${health.overall || 'unknown'}`
+  return `status-dot ${klass}`
 }
 function errorLabel(value: string) {
   const key = `channelMonitorV2.errorCategories.${value}`
@@ -938,6 +939,22 @@ onBeforeUnmount(() => {
   flex: none;
   border-radius: 9999px;
 }
+/* Multi-stop green → yellow → red score bands */
+.health-score10 { background: #16a34a; }
+.health-score9  { background: #22c55e; }
+.health-score8  { background: #4ade80; }
+.health-score7  { background: #a3e635; }
+.health-score6  { background: #facc15; }
+.health-score5  { background: #fbbf24; }
+.health-score4  { background: #f59e0b; }
+.health-score3  { background: #f97316; }
+.health-score2  { background: #fb7185; }
+.health-score1  { background: #f87171; }
+.health-score0  { background: rgb(239, 67, 67); }
+.health-healthy  { background: #22c55e; }
+.health-warning  { background: #f59e0b; }
+.health-critical { background: #ef4444; }
+.health-unknown  { background: #9ca3af; }
 .matrix-select {
   min-width: 10rem;
 }
