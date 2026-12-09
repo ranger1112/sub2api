@@ -142,7 +142,7 @@ describe('monitorFormat accuracy', () => {
         cache_weight: 0.2,
       },
     }
-    expect(healthScoreClass(unknownHealth, 'overall', 0, redactedLowVolumeMetric)).toBe('health-unknown')
+    expect(healthScoreClass(unknownHealth, 'overall', 0, redactedLowVolumeMetric)).toBe('health-insufficient-sample')
   })
 
   it('prioritizes explicit sample status over stale scores and coarse states', () => {
@@ -158,7 +158,7 @@ describe('monitorFormat accuracy', () => {
       ttft_sample_status: 'insufficient_sample', cache_sample_status: 'insufficient_sample',
     }
     for (const mode of ['overall', 'success', 'ttft', 'cache'] as const) {
-      expect(healthScoreClass(health, mode, 100, metric)).toBe('health-unknown')
+      expect(healthScoreClass(health, mode, 100, metric)).toBe('health-insufficient-sample')
       expect(healthSampleReasonKey(health, mode, metric)).toBe('channelMonitorV2.sampleStatus.insufficient_sample')
     }
     expect(formatMonitorMetric(metric, 'success', health)).toBe('100.0%')
@@ -166,7 +166,8 @@ describe('monitorFormat accuracy', () => {
     expect(formatMonitorMetric(metric, 'success', { ...health, error_rate_sample_status: 'no_data' })).toBe('—')
     expect(monitorMetricValue(metric, 'ttft', { ...health, ttft_sample_status: 'not_applicable' })).toBeNull()
     expect(monitorMetricValue(metric, 'cache', { ...health, cache_sample_status: 'not_applicable' })).toBeNull()
-    expect(healthScoreClass({ ...health, sample_status: 'no_data' }, 'overall', 100, metric)).toBe('health-unknown')
+    expect(healthScoreClass({ ...health, sample_status: 'no_data' }, 'overall', 100, metric)).toBe('health-no-data')
+    expect(healthScoreClass({ ...health, sample_status: 'not_applicable' }, 'overall', 100, metric)).toBe('health-not-applicable')
     expect(healthScoreClass({ ...health, sample_status: 'sufficient' }, 'overall', 0, metric)).toBe('health-score10')
   })
 
@@ -187,7 +188,7 @@ describe('monitorFormat accuracy', () => {
       ttft: { p50_ms: 9000 }, duration: { p50_ms: 10000 },
     } as MonitorMetric
     for (const mode of ['overall', 'success', 'ttft', 'cache'] as const) {
-      expect(healthScoreClass(health, mode, 1, metric)).toBe('health-unknown')
+      expect(healthScoreClass(health, mode, 1, metric)).toBe('health-insufficient-sample')
       expect(healthSampleStatus(health, mode, metric)).toBe('insufficient_sample')
     }
     expect(formatMonitorMetric(metric, 'success', health)).toBe('0.00%')
@@ -196,6 +197,7 @@ describe('monitorFormat accuracy', () => {
   it('maps health states for status dots', () => {
     expect(healthStateClass('healthy')).toBe('health-healthy')
     expect(healthStateClass(undefined)).toBe('health-unknown')
+    expect(healthScoreClass({ overall: 'unknown', error_rate: 'unknown', ttft: 'unknown', minimum_sample: 20, sample_status: 'sufficient' }, 'overall', 0)).toBe('health-unknown')
   })
 
   it('keeps missing first-token samples neutral instead of critical', () => {
@@ -210,7 +212,7 @@ describe('monitorFormat accuracy', () => {
       cache_score: 100,
       minimum_sample: 20,
     }
-    expect(healthScoreClass(health, 'ttft', 200)).toBe('health-unknown')
+    expect(healthScoreClass(health, 'ttft', 200)).toBe('health-not-applicable')
     expect(ttftDisplayState('critical', { p50_ms: null, sample_count: 0 })).toBe('unknown')
     expect(ttftDisplayState('healthy', { p50_ms: 400, sample_count: 20 })).toBe('healthy')
   })

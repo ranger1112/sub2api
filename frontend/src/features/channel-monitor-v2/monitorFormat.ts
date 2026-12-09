@@ -167,7 +167,8 @@ export function healthScoreClass(
   requestCount: number,
   metric?: MonitorMetric,
 ): string {
-  if (healthSampleStatus(health, mode, metric, requestCount) !== 'sufficient') return 'health-unknown'
+  const status = healthSampleStatus(health, mode, metric, requestCount)
+  if (status !== 'sufficient') return `health-${status.replace(/_/g, '-')}`
   const score = healthModeScore(health, mode)
   return score == null ? healthStateClass(healthModeState(health, mode)) : `health-${scoreToBand(score)}`
 }

@@ -70,12 +70,29 @@ describe('ChannelStatusV2View sample status contract', () => {
     expect(cells[2].props('title')).toContain('not_applicable')
     expect(wrapper.find('tbody').text()).not.toContain('100.0%')
     expect(wrapper.find('tbody').text()).not.toContain('0.00%')
-    expect(wrapper.find('tbody .status-dot').classes()).toContain('health-unknown')
+    expect(wrapper.find('tbody .status-dot').classes()).toContain('health-no-data')
     const usersTab = wrapper.findAll('[role="tab"]').find((tab) => tab.text().includes('tabs.users'))
     await usersTab!.trigger('click')
     await flushPromises()
     expect(wrapper.find('tbody').text()).toContain('test-user')
     expect(wrapper.find('tbody').text()).not.toContain('0.00%')
+  })
+
+  it.each([
+    [49, 'health-score4'], [50, 'health-score5'], [79, 'health-score7'], [80, 'health-score8'],
+  ])('uses the shared score band for a redacted model score %s', async (score, expectedClass) => {
+    const wrapper = await render(metrics, { ...health, score, sample_status: 'sufficient' })
+    expect(wrapper.find('tbody .status-dot').classes()).toContain(expectedClass)
+  })
+
+  it('keeps not-applicable and legacy unknown model states neutral', async () => {
+    const notApplicable = await render(metrics, { ...health, sample_status: 'not_applicable' })
+    expect(notApplicable.find('tbody .status-dot').classes()).toContain('health-not-applicable')
+    expect(notApplicable.find('tbody .status-dot').attributes('title')).toContain('not_applicable')
+    const legacy = await render({ ...metrics, rpm: 1 }, {
+      overall: 'unknown', error_rate: 'unknown', ttft: 'unknown', minimum_sample: 20,
+    })
+    expect(legacy.find('tbody .status-dot').classes()).toContain('health-insufficient-sample')
   })
 
   it('does not claim no traffic when only first-token observations are missing', async () => {
@@ -102,6 +119,6 @@ describe('ChannelStatusV2View sample status contract', () => {
     expect(cells.map((cell) => cell.props('value'))).toEqual(['100.0%', '200ms', '40.0%'])
     expect(cells.every((cell) => cell.props('state') === 'unknown')).toBe(true)
     expect(cells.every((cell) => cell.props('title').includes('insufficient_sample'))).toBe(true)
-    expect(wrapper.find('tbody .status-dot').classes()).toContain('health-unknown')
+    expect(wrapper.find('tbody .status-dot').classes()).toContain('health-insufficient-sample')
   })
 })
