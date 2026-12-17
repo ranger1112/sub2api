@@ -66,7 +66,7 @@ func TestOpenAICodexTicketGate_CompositeChannelUsesSelectedPlatform(t *testing.T
 					case "load":
 						gateway.cfg.Gateway.Scheduling.LoadBatchEnabled = true
 						var result *AccountSelectionResult
-						result, err = gateway.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "", tc.publicModel, nil, compact, "", false)
+						result, err = gateway.selectAccountWithLoadAwareness(ctx, &groupID, PlatformOpenAI, "", tc.publicModel, nil, compact, "", false, OpenAIUpstreamTransportAny)
 						if result != nil {
 							selected = result.Account
 							if result.ReleaseFunc != nil {
